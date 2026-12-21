@@ -1,0 +1,32 @@
+[project]
+name = "kulp"
+version = "0.1.0"
+description = "Turns a GitHub issue into a failing test, finds the breaking commit and proposes a fix"
+readme = "README.md"
+requires-python = ">=3.12"
+# What the web page needs. Vercel installs only these.
+dependencies = ["flask", "psycopg[binary]", "pydantic"]
+
+[project.optional-dependencies]
+agent = [
+    "langgraph",
+    "langgraph-checkpoint-postgres",
+    "psycopg[pool]",
+    "mcp>=2,<3",
+    "openai",
+    "langfuse>=5,<6",
+]
+
+[project.scripts]
+kulp = "kulp.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.8.2,<0.15"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
