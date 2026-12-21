@@ -17,6 +17,7 @@
 - A run "pauses at approval, survives a restart, and resumes when you click Approve".
 - Everything `post` needs is in the state. It must work on a machine that has no workspace (Phase 4 depends on this).
 - `interrupt()` re-runs its node from the top on resume: nothing before it may write anything.
+- Every task updates the docs in its own commit (overview, "Documentation"). This phase writes `docs/how-it-works/3-fix-approve-post.md`, and is not done until that page is complete.
 
 ## Review Focus
 

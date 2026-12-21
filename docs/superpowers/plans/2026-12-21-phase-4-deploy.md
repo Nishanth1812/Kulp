@@ -17,6 +17,7 @@
 - "Keys in GitHub Actions secrets and Vercel environment variables; sandbox containers get none."
 - On a public repo, job logs and summaries are public: no secret or token-bearing link in them.
 - Nothing from the issue is ever placed inside a `run:` script with `${{ }}`.
+- Every task updates the docs in its own commit (overview, "Documentation"). This phase writes `docs/how-it-works/4-deploy.md`, and is not done until that page is complete.
 
 ## Review Focus
 

@@ -20,6 +20,7 @@
 - Every system runs with both models on the same cases. Target: the weak model within 10 points of the strong one on reproduction rate and culprit accuracy, with a wrong-culprit rate no higher.
 - A reproduction counts only if the test fails at `head_sha` and passes at `fix_sha`. Kulp's own claim is not enough.
 - KulpBench is never used for tuning; `evals/` is.
+- Every task updates the docs in its own commit (overview, "Documentation"). This phase writes `docs/how-it-works/5-benchmark.md`, and is not done until that page is complete.
 
 ## Review Focus
 

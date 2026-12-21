@@ -18,6 +18,7 @@
 - Confirm: "fails at the culprit, passes at its parent, passes on HEAD after reverting the culprit."
 - "No confident wrong answers." Every doubtful path ends in `not_sure` with a reason.
 - No LLM calls in this phase. `worked_in` comes from Phase 1.
+- Every task updates the docs in its own commit (overview, "Documentation"). This phase writes `docs/how-it-works/2-find-culprit.md`, and is not done until that page is complete.
 
 ## Review Focus
 

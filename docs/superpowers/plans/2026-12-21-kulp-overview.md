@@ -77,6 +77,26 @@ app.py         three-line entry point for Vercel (Phase 4)
 
 Where code goes: `nodes/` reads and writes run state and calls the other packages. `analysis/` never imports `nodes/`. Only `services/` and `sandbox/` talk to anything outside the process. Every `__init__.py` stays empty, so the web app can import `services.store` without loading the agent packages.
 
+## Documentation
+
+Written as we build, so you can return later and understand the whole project.
+
+| File | Answers | Updated |
+|---|---|---|
+| `docs/README.md` | Where to start, reading order, glossary | When a page or term is added |
+| `docs/architecture.md` | How the whole system fits: flow diagram, run state, folders, what is trusted | When the structure changes |
+| `docs/how-it-works/<phase>.md` | One page per phase: each part, why it exists, a worked example, how to run it, what goes wrong | Every task |
+| `docs/decisions.md` | Each choice, what else was considered, why, and where we left the plan | When a choice is made |
+
+Rules:
+- Docs change in the same commit as the code they describe.
+- Explain why and how the parts connect. Link to files and functions; do not copy code.
+- Write for someone who has forgotten everything. Define a term the first time.
+- Problems we hit and how we solved them go on the phase page.
+- Each phase page ends with five questions, with answers, to test your understanding.
+- Diagrams are Mermaid, so GitHub renders them.
+- Never describe something as working before it has run.
+
 ## Rules for every phase
 
 - Python 3.12+, pytest only. Tests use no network, LLM, database or Docker daemon; those are manual checks listed in the tasks.

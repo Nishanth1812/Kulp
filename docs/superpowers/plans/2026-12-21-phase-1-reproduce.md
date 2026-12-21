@@ -20,6 +20,7 @@ Built for a weak model (overview, "Design goal"): code extracts facts from the i
 - "When it can't reproduce, it stops and says so instead of guessing."
 - A passing reproduction fails with the reported error, "not an import or setup error".
 - No prompt exceeds `Settings.context_chars`. No JSON mode or tool calling.
+- Every task updates the docs in its own commit (overview, "Documentation"). This phase writes `docs/how-it-works/1-reproduce.md`, and is not done until that page is complete. Task 1 also creates `docs/README.md`, `docs/architecture.md` and `docs/decisions.md` (seeded from the overview's decisions).
 
 ## Review Focus
 
