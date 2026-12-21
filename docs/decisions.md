@@ -5,7 +5,10 @@ Each entry: what was chosen, what else was possible, and why.
 | Decision | Instead of | Why |
 |---|---|---|
 | Code decides, the model suggests | One agent that reasons about everything | A weak model cannot be trusted to reason over a whole repository |
-| Groq, OpenRouter and Gemini through one OpenAI-style client | A library per provider | All three accept the same requests, so only the base URL and key differ |
+| Groq and OpenRouter share one OpenAI-style client | A library for each | Both accept the same requests, so only the base URL and key differ |
+| Gemini uses Google's `google-genai` library (Interactions API) | Google's OpenAI-style address | The official route, with fewer surprises. It costs one more dependency and a second client |
+| Gemini requests are not stored (`store=False`) | Google's default, which keeps them 1 to 55 days | Prompts contain code from the target project |
+| No `temperature` for Gemini | Setting it like the others | Newer Gemini models ignore it, and future ones may reject it |
 | Code lives under `src/kulp/` | A package at the project root | Tests then import the installed package, as a user would |
 | Dependencies split: base and `agent` | One list | The web page needs three libraries. Hosting it should not install the agent |
 | Settings read once into one typed object | Reading `os.environ` where needed | A missing or bad value fails at start-up with its name, not halfway through a paid run |
@@ -19,14 +22,16 @@ The full list with the reasoning behind each is in the [plan overview](superpowe
 
 ## Provider addresses
 
-Checked against each provider's own documentation on 2026-12-21. They live in the `PROVIDERS` table in [config.py](../src/kulp/config.py).
+Checked against each provider's own documentation on 2026-12-21.
 
-| Provider | Base URL | Source |
+| Provider | How Kulp calls it | Source |
 |---|---|---|
-| Groq | `https://api.groq.com/openai/v1` | [OpenAI compatibility](https://console.groq.com/docs/openai) |
-| OpenRouter | `https://openrouter.ai/api/v1` | [Quickstart](https://openrouter.ai/docs/quickstart) |
-| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) |
+| Groq | `openai` library at `https://api.groq.com/openai/v1` | [OpenAI compatibility](https://console.groq.com/docs/openai) |
+| OpenRouter | `openai` library at `https://openrouter.ai/api/v1` | [Quickstart](https://openrouter.ai/docs/quickstart) |
+| Gemini | `google-genai` library, `client.interactions.create` | [Getting started](https://ai.google.dev/gemini-api/docs/get-started), [Interactions API](https://ai.google.dev/gemini-api/docs/interactions) |
 
-- Gemini's address contains `v1beta`. It is the one their documentation gives for OpenAI-style requests.
-- Google recommends its own API to people not already using the OpenAI library. Kulp keeps one library for all three providers.
+The two addresses live in the `PROVIDERS` table in [config.py](../src/kulp/config.py). Gemini has none there because Google's library knows its own.
+
+- Google calls its older `generateContent` API legacy (still supported) and recommends the Interactions API for new projects.
+- Checked offline with a fake server: `google-genai` 3.12.0 sends `store=false`, retries after a "too many requests" reply and returns the text as `output_text`. No real call has been made yet.
 - OpenRouter also has an EU address for Business and Enterprise accounts. Kulp does not use it.

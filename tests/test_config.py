@@ -16,10 +16,14 @@ def test_from_env_reads_the_providers_key(provider, key):
     assert (s.provider, s.llm_api_key, s.attempts) == (provider, "k", 8)
 
 
-@pytest.mark.parametrize("provider", PROVIDERS)
-def test_every_provider_has_an_https_base_url(provider):
+@pytest.mark.parametrize("provider", ["groq", "openrouter"])
+def test_openai_style_providers_have_https_base_urls(provider):
     base_url, key_variable = PROVIDERS[provider]
     assert base_url.startswith("https://") and key_variable.endswith("_API_KEY")
+
+
+def test_gemini_is_left_to_googles_library():
+    assert PROVIDERS["gemini"] == (None, "GEMINI_API_KEY")
 
 
 @pytest.mark.parametrize(

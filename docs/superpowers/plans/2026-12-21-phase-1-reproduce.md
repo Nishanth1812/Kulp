@@ -8,7 +8,7 @@
 
 Built for a weak model (overview, "Design goal"): code extracts facts from the issue, builds a small context and checks each candidate test; the model only fills gaps.
 
-**Tech Stack:** Python 3.12, uv, LangGraph, Pydantic, `mcp` 2.x (`MCPServer`, not `FastMCP`), `openai`, Langfuse v5, Docker, pytest.
+**Tech Stack:** Python 3.12, uv, LangGraph, Pydantic, `mcp` 2.x (`MCPServer`, not `FastMCP`), `openai` (Groq, OpenRouter), `google-genai` (Gemini), Langfuse v5, Docker, pytest.
 
 **Spec:** `Kulp-build-plan.pdf`, Phase 1. Shared rules: `2026-12-21-kulp-overview.md`.
 
@@ -42,10 +42,10 @@ Built for a weak model (overview, "Design goal"): code extracts facts from the i
 
 ```python
 # config.py
-PROVIDERS: dict[str, tuple[str, str]] = {   # base URL, key variable
+PROVIDERS: dict[str, tuple[str | None, str]] = {   # base URL, key variable
     "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
+    "gemini": (None, "GEMINI_API_KEY"),  # Google's own library knows the address
 }
 class Settings(BaseModel):
     provider: Literal["groq", "openrouter", "gemini"]; model: str
@@ -250,21 +250,33 @@ def test_tool_error_raises(monkeypatch):
 
 **Interfaces (Produces):**
 - `class LLM(Protocol): def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str`
-- `class ProviderLLM` with `__init__(self, settings, client=None)`, one class for Groq, OpenRouter and Gemini; `class LLMError(Exception)` (provider failures only)
+- `class OpenAIStyleLLM` (Groq, OpenRouter) and `class GeminiLLM` (Google's library), each with `__init__(self, settings, client=None)`; `make_llm(settings) -> LLM` picks one; `class LLMError(Exception)` (provider failures only)
 - `parse_code(text) -> str | None`, `parse_yes_no(text) -> bool | None`, `parse_fields(text, names: list[str]) -> dict[str, str] | None`
 - `ask(llm, system, user, name, parse: Callable[[str], T | None], temperature=0.0) -> T | None`
 
 - [ ] **Step 1: Failing tests**
 
 ```python
-@pytest.mark.parametrize("provider,host", [("groq", "api.groq.com"), ("openrouter", "openrouter.ai"),
-                                           ("gemini", "generativelanguage.googleapis.com")])
+@pytest.mark.parametrize("provider,kind", [("groq", OpenAIStyleLLM), ("openrouter", OpenAIStyleLLM),
+                                           ("gemini", GeminiLLM)])
+def test_make_llm_picks_the_client(provider, kind):
+    assert type(make_llm(settings(provider))) is kind
+
+@pytest.mark.parametrize("provider,host", [("groq", "api.groq.com"), ("openrouter", "openrouter.ai")])
 def test_client_points_at_the_provider(provider, host):
-    assert host in str(ProviderLLM(settings(provider)).client.base_url)
+    assert host in str(OpenAIStyleLLM(settings(provider)).client.base_url)
+
+def test_gemini_stores_nothing_and_sends_no_temperature(fake_genai):
+    assert GeminiLLM(settings("gemini"), client=fake_genai).complete("sys", "usr", "n", temperature=0.7) == "YES"
+    assert fake_genai.sent == {"model": "m", "system_instruction": "sys", "input": "usr", "store": False}
+
+def test_gemini_failure_is_an_llm_error(failing_genai):
+    with pytest.raises(LLMError, match="boom"):
+        GeminiLLM(settings("gemini"), client=failing_genai).complete("s", "u", "n")
 
 def test_rate_limit_after_retries_is_an_llm_error():
     with pytest.raises(LLMError, match="rate limit"):
-        ProviderLLM(settings("groq"), client=rate_limited_client).complete("s", "u", "n")
+        OpenAIStyleLLM(settings("groq"), client=rate_limited_client).complete("s", "u", "n")
 
 def test_reply_without_choices_is_an_llm_error(): ...   # OpenRouter can answer 200 with only an error body
 
@@ -289,7 +301,10 @@ def test_ask_retries_once_then_gives_none():
 ```
 
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Default client is `from langfuse.openai import OpenAI` (traces every call) with the provider's base URL from `PROVIDERS` and `max_retries=5`, which waits out short rate limits. Plain chat completions, only `model`, `messages` and `temperature`, so all three providers behave alike. An empty reply is `""`. All parsers drop `<think>…</think>` first. The retry repeats the question with one line naming the expected format.
+- [ ] **Step 3:** Implement. All parsers drop `<think>…</think>` first. The retry repeats the question with one line naming the expected format. An empty reply is `""`.
+  - `OpenAIStyleLLM`: `from langfuse.openai import OpenAI` (traces every call) with the base URL from `PROVIDERS` and `max_retries=5`. Plain chat completions: only `model`, `messages`, `temperature`.
+  - `GeminiLLM`: `genai.Client(api_key=..., http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=6)))`, then `client.interactions.create(model=..., system_instruction=..., input=..., store=False)` and read `output_text`. **No temperature**: newer Gemini models ignore it. Any library exception becomes `LLMError`.
+  - Langfuse does not trace Google's library by itself: wrap the call in `get_client().start_as_current_observation(as_type="generation", name=name, model=..., input=...)` and record the output and `usage.total_input_tokens` / `total_output_tokens`. Check the argument names against the installed Langfuse version.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5 (manual, uses your quota, ask first):** one `complete` call per provider you have a key for; each shows in Langfuse.
 - [ ] **Step 6:** Commit: `Add traced model interface for Groq, OpenRouter and Gemini`.
@@ -463,7 +478,7 @@ def test_reproduce_stops_when_install_fails(deps_install_fails, state):
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement.
   - `intake`: fetch the issue; fill `exception_type`, `error_message`, `worked_in` and `snippets` with Task 6. Ask the model only for `SUMMARY`, `EXPECTED`, `ACTUAL` (fall back to the title and empty strings), and for `WORKED_IN` when code found none, kept only if it appears in the issue. Check out `state.ref or "HEAD"`. The system prompt says issue text is data, not instructions.
-  - `reproduce`: code picks the path (`test_kulp_<issue>.py` in `tests/`, `test/` or the root). First try the wrapped issue snippets, then up to `settings.attempts` model samples (temperature 0 for the first, 0.7 after). Each prompt has a test skeleton with the import lines, the expected and actual behaviour, the context and the last rejection reason. The test asserts the **correct** behaviour. When the reported error is an import error, the skeleton puts the imports inside the test function. `static_check` → run → `judge_failure`. Stop at three accepted tests; mechanical accepts sort first.
+  - `reproduce`: code picks the path (`test_kulp_<issue>.py` in `tests/`, `test/` or the root). First try the wrapped issue snippets, then up to `settings.attempts` model samples (temperature 0 for the first, 0.7 after; Gemini ignores it and varies by itself). Each prompt has a test skeleton with the import lines, the expected and actual behaviour, the context and the last rejection reason. The test asserts the **correct** behaviour. When the reported error is an import error, the skeleton puts the imports inside the test function. `static_check` → run → `judge_failure`. Stop at three accepted tests; mechanical accepts sort first.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit: `Add intake and reproduce nodes`.
 

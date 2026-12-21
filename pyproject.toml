@@ -14,6 +14,7 @@ agent = [
     "psycopg[pool]",
     "mcp>=2,<3",
     "openai",
+    "google-genai>=3,<4",
     "langfuse>=5,<6",
 ]
 

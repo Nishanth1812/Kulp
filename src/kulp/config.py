@@ -9,11 +9,11 @@ from pydantic import BaseModel, Field
 
 Provider = Literal["groq", "openrouter", "gemini"]
 
-# All three accept OpenAI-style requests, so a base URL and a key are the only differences.
-PROVIDERS: dict[str, tuple[str, str]] = {  # base URL, key variable
+# Groq and OpenRouter accept OpenAI-style requests. Gemini is called with Google's own library.
+PROVIDERS: dict[str, tuple[str | None, str]] = {  # base URL, key variable
     "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
+    "gemini": (None, "GEMINI_API_KEY"),  # Google's own library knows the address
 }
 
 # Settings that have a default: field name -> environment variable

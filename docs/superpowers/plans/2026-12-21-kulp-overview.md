@@ -29,7 +29,7 @@ Kulp's quality must come from the program around the model, not from the model. 
 
 ## Decisions made beyond the spec (please confirm)
 
-1. **LLM providers:** Groq, OpenRouter and Gemini, chosen with `KULP_PROVIDER` and `KULP_MODEL`. Each has its own key variable (`GROQ_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`). All three accept OpenAI-style requests, so one client and a small table cover them, with no provider SDKs. Weak and strong models differ only in these variables; develop against the weak one. Local models are not supported (one more table row would add them).
+1. **LLM providers:** Groq, OpenRouter and Gemini, chosen with `KULP_PROVIDER` and `KULP_MODEL`. Each has its own key variable (`GROQ_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`). Groq and OpenRouter accept OpenAI-style requests and share one client. Gemini uses Google's own `google-genai` library and its Interactions API, with request storage turned off and no temperature. Weak and strong models differ only in these variables; develop against the weak one. Local models are not supported (one more table row would add them).
 2. **Sandbox:** drives the `docker` CLI. No Docker SDK, no bind mounts (`docker cp` + `docker commit`), so Windows and Linux behave the same.
 3. **GitHub:** reads use the REST API through `urllib`; writes go through the official GitHub MCP server, pinned to a release.
 4. **Web page:** password login and CSRF token. The spec names neither, but without them anyone with the URL could approve.
@@ -43,7 +43,7 @@ Kulp's quality must come from the program around the model, not from the model. 
 ## Dependencies to approve
 
 - Base (also what Vercel installs): `flask`, `psycopg[binary]`, `pydantic`
-- Extra `agent`: `langgraph`, `langgraph-checkpoint-postgres`, `psycopg[pool]`, `mcp>=2,<3`, `openai`, `langfuse>=5,<6`
+- Extra `agent`: `langgraph`, `langgraph-checkpoint-postgres`, `psycopg[pool]`, `mcp>=2,<3`, `openai`, `google-genai>=3,<4`, `langfuse>=5,<6`
 - Dev: `pytest`
 - Build: `uv_build` (needed for the `kulp` command and the `src/` layout)
 
