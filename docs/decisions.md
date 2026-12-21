@@ -16,3 +16,17 @@ Each entry: what was chosen, what else was possible, and why.
 | A tested revert is the fix of last resort | No fix when the model fails | It works without any model skill, and is labelled as a revert |
 
 The full list with the reasoning behind each is in the [plan overview](superpowers/plans/2026-12-21-kulp-overview.md).
+
+## Provider addresses
+
+Checked against each provider's own documentation on 2026-12-21. They live in the `PROVIDERS` table in [config.py](../src/kulp/config.py).
+
+| Provider | Base URL | Source |
+|---|---|---|
+| Groq | `https://api.groq.com/openai/v1` | [OpenAI compatibility](https://console.groq.com/docs/openai) |
+| OpenRouter | `https://openrouter.ai/api/v1` | [Quickstart](https://openrouter.ai/docs/quickstart) |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) |
+
+- Gemini's address contains `v1beta`. It is the one their documentation gives for OpenAI-style requests.
+- Google recommends its own API to people not already using the OpenAI library. Kulp keeps one library for all three providers.
+- OpenRouter also has an EU address for Business and Enterprise accounts. Kulp does not use it.
