@@ -2,14 +2,14 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations (Task 1 of 11).
+**Built so far:** the foundations and the issue reader (Tasks 1–2 of 11).
 
 ## The pieces of Phase 1
 
 | Task | Piece | Built |
 |---|---|---|
 | 1 | Project setup, settings, data models | yes |
-| 2 | Reading an issue from GitHub | no |
+| 2 | Reading an issue from GitHub | yes |
 | 3–4 | Docker sandbox and its MCP server | no |
 | 5 | Talking to the model | no |
 | 6–8 | Extracting facts, building context, checking tests | no |
@@ -45,6 +45,27 @@ It takes the environment as an argument. Real code passes nothing and gets `os.e
 
 `RunState` can be turned into JSON and back without loss. Phase 3 depends on that to pause a run and resume it on another machine.
 
+## Reading an issue
+
+[services/github.py](../../src/kulp/services/github.py) has two public functions.
+
+`parse_issue_url` accepts only `https://github.com/<owner>/<repo>/issues/<number>` (a trailing slash or `#issuecomment-…` is fine). It is strict because the owner and repository go into an API address, and later into a `git clone`.
+
+`fetch_issue` asks GitHub for the issue and then its comments, and returns `title`, `body` and `comments` as plain text. Details that matter:
+
+- **Pull requests are refused.** GitHub also serves them from the issues address, and a pull request's description often explains the fix.
+- **`as_of` hides the future.** Phase 5 tests Kulp on bugs that are already fixed, where a later comment may name the answer. Comments written *or edited* from that moment on are dropped.
+- **The token goes to GitHub's API only.** It is not copied along if GitHub redirects the request elsewhere. Without a token GitHub allows about 60 requests an hour.
+- **Failures are one kind of error.** A wrong number, no network or a timeout all raise `RuntimeError` naming the request.
+- **Tests do not touch the network.** `fetch_issue` takes the function that does the request (`get`), so a test passes a dictionary lookup instead.
+
+Two limits: only the first 100 comments are read, and `as_of` does not rewind the title or body, which GitHub gives as they are today.
+
+```
+$ uv run python -c "from kulp.services.github import *; print(fetch_issue(*parse_issue_url('https://github.com/pallets/click/issues/3937')).keys())"
+dict_keys(['title', 'body', 'comments'])
+```
+
 ## Worked example
 
 ```
@@ -59,7 +80,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 20 tests
+uv run pytest -q           # 43 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git.
@@ -72,7 +93,7 @@ None yet. Note for Task 3: Docker Desktop must be running.
 
 1. Why does `from_env` take the environment as an argument?
 2. You set `KULP_PROVIDER=gemini` with only `GROQ_API_KEY`. What happens?
-3. Why are the dependencies split into two groups?
+3. A benchmark run sets `as_of`. Why is a comment from before that time, but edited after it, dropped?
 4. Why is `RunState` required to survive a round trip through JSON?
 5. Why is `repr=False` on the key fields?
 
@@ -80,7 +101,7 @@ None yet. Note for Task 3: Docker Desktop must be running.
 
 1. So tests can pass a dictionary and not depend on, or change, your real environment.
 2. It stops at start-up with `GEMINI_API_KEY is not set`.
-3. The web page needs only three libraries, so hosting it stays small.
+3. The edit may have added the answer, for example "fixed by #9".
 4. A run pauses for approval, is saved, and may resume on a different machine.
 5. So printing the settings, or a traceback containing them, does not expose secrets.
 
