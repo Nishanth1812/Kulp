@@ -47,6 +47,7 @@ Each step receives one `RunState` (in [models.py](../src/kulp/models.py)) and re
 | `src/kulp/web/` | The approval page | no |
 | `tests/` | Mirrors `src/kulp/` | yes |
 | `.github/workflows/ci.yml` | Runs the tests on pushes to `dev` | yes |
+| `scripts/`, `.github/workflows/live.yml` | Checks the issue reader against real GitHub issues | yes |
 
 ## What is trusted
 

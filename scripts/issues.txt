@@ -1,0 +1,172 @@
+# Real issues read by scripts/check_issues.py. Lines starting with # are comments.
+
+# pallets/click: most discussed, oldest, newest, most reacted, last touched
+https://github.com/pallets/click/issues/536
+https://github.com/pallets/click/issues/4
+https://github.com/pallets/click/issues/3937
+https://github.com/pallets/click/issues/2558
+https://github.com/pallets/click/issues/3927
+
+# pallets/flask: most discussed, oldest, newest, most reacted, last touched
+https://github.com/pallets/flask/issues/1361
+https://github.com/pallets/flask/issues/1
+https://github.com/pallets/flask/issues/6195
+https://github.com/pallets/flask/issues/4671
+https://github.com/pallets/flask/issues/6146
+
+# psf/requests: most discussed, oldest, newest, most reacted, last touched
+https://github.com/psf/requests/issues/2966
+https://github.com/psf/requests/issues/1
+https://github.com/psf/requests/issues/7665
+https://github.com/psf/requests/issues/4238
+https://github.com/psf/requests/issues/7085
+
+# encode/httpx: most discussed, oldest, newest, most reacted, last touched
+https://github.com/encode/httpx/issues/96
+https://github.com/encode/httpx/issues/5
+https://github.com/encode/httpx/issues/3941
+https://github.com/encode/httpx/issues/275
+https://github.com/encode/httpx/issues/3899
+
+# pytest-dev/pytest: most discussed, oldest, newest, most reacted, last touched
+https://github.com/pytest-dev/pytest/issues/349
+https://github.com/pytest-dev/pytest/issues/1
+https://github.com/pytest-dev/pytest/issues/15687
+https://github.com/pytest-dev/pytest/issues/1556
+https://github.com/pytest-dev/pytest/issues/15561
+
+# pydantic/pydantic: most discussed, oldest, newest, most reacted, last touched
+https://github.com/pydantic/pydantic/issues/6557
+https://github.com/pydantic/pydantic/issues/7
+https://github.com/pydantic/pydantic/issues/14613
+https://github.com/pydantic/pydantic/issues/2678
+https://github.com/pydantic/pydantic/issues/14612
+
+# python-attrs/attrs: most discussed, oldest, newest, most reacted, last touched
+https://github.com/python-attrs/attrs/issues/68
+https://github.com/python-attrs/attrs/issues/1
+https://github.com/python-attrs/attrs/issues/1664
+https://github.com/python-attrs/attrs/issues/391
+https://github.com/python-attrs/attrs/issues/1627
+
+# marshmallow-code/marshmallow: most discussed, oldest, newest, most reacted, last touched
+https://github.com/marshmallow-code/marshmallow/issues/524
+https://github.com/marshmallow-code/marshmallow/issues/1
+https://github.com/marshmallow-code/marshmallow/issues/3152
+https://github.com/marshmallow-code/marshmallow/issues/713
+https://github.com/marshmallow-code/marshmallow/issues/2953
+
+# dateutil/dateutil: most discussed, oldest, newest, most reacted, last touched
+https://github.com/dateutil/dateutil/issues/653
+https://github.com/dateutil/dateutil/issues/1
+https://github.com/dateutil/dateutil/issues/1716
+https://github.com/dateutil/dateutil/issues/984
+https://github.com/dateutil/dateutil/issues/1714
+
+# arrow-py/arrow: most discussed, oldest, newest, most reacted, last touched
+https://github.com/arrow-py/arrow/issues/612
+https://github.com/arrow-py/arrow/issues/4
+https://github.com/arrow-py/arrow/issues/1456
+https://github.com/arrow-py/arrow/issues/451
+https://github.com/arrow-py/arrow/issues/1431
+
+# Textualize/rich: most discussed, oldest, newest, most reacted, last touched
+https://github.com/Textualize/rich/issues/2924
+https://github.com/Textualize/rich/issues/1
+https://github.com/Textualize/rich/issues/4292
+https://github.com/Textualize/rich/issues/1859
+https://github.com/Textualize/rich/issues/4290
+
+# pypa/pip: most discussed, oldest, newest, most reacted, last touched
+https://github.com/pypa/pip/issues/10151
+https://github.com/pypa/pip/issues/1
+https://github.com/pypa/pip/issues/14538
+https://github.com/pypa/pip/issues/988
+https://github.com/pypa/pip/issues/13493
+
+# python/mypy: most discussed, oldest, newest, most reacted, last touched
+https://github.com/python/mypy/issues/9773
+https://github.com/python/mypy/issues/1
+https://github.com/python/mypy/issues/22683
+https://github.com/python/mypy/issues/731
+https://github.com/python/mypy/issues/22681
+
+# sqlalchemy/sqlalchemy: most discussed, oldest, newest, most reacted, last touched
+https://github.com/sqlalchemy/sqlalchemy/issues/6842
+https://github.com/sqlalchemy/sqlalchemy/issues/1
+https://github.com/sqlalchemy/sqlalchemy/issues/13880
+https://github.com/sqlalchemy/sqlalchemy/issues/8631
+https://github.com/sqlalchemy/sqlalchemy/issues/13875
+
+# sympy/sympy: most discussed, oldest, newest, most reacted, last touched
+https://github.com/sympy/sympy/issues/4793
+https://github.com/sympy/sympy/issues/3100
+https://github.com/sympy/sympy/issues/31907
+https://github.com/sympy/sympy/issues/11088
+https://github.com/sympy/sympy/issues/13133
+
+# scrapy/scrapy: most discussed, oldest, newest, most reacted, last touched
+https://github.com/scrapy/scrapy/issues/263
+https://github.com/scrapy/scrapy/issues/7
+https://github.com/scrapy/scrapy/issues/8575
+https://github.com/scrapy/scrapy/issues/2115
+https://github.com/scrapy/scrapy/issues/8425
+
+# more-itertools/more-itertools: most discussed, oldest, newest, most reacted, last touched
+https://github.com/more-itertools/more-itertools/issues/832
+https://github.com/more-itertools/more-itertools/issues/2
+https://github.com/more-itertools/more-itertools/issues/1411
+https://github.com/more-itertools/more-itertools/issues/578
+https://github.com/more-itertools/more-itertools/issues/1407
+
+# jpadilla/pyjwt: most discussed, oldest, newest, most reacted, last touched
+https://github.com/jpadilla/pyjwt/issues/374
+https://github.com/jpadilla/pyjwt/issues/1
+https://github.com/jpadilla/pyjwt/issues/1301
+https://github.com/jpadilla/pyjwt/issues/1080
+https://github.com/jpadilla/pyjwt/issues/1190
+
+# urllib3/urllib3: most discussed, oldest, newest, most reacted, last touched
+https://github.com/urllib3/urllib3/issues/497
+https://github.com/urllib3/urllib3/issues/2
+https://github.com/urllib3/urllib3/issues/5461
+https://github.com/urllib3/urllib3/issues/3020
+https://github.com/urllib3/urllib3/issues/5435
+
+# pallets/jinja: most discussed, oldest, newest, most reacted, last touched
+https://github.com/pallets/jinja/issues/641
+https://github.com/pallets/jinja/issues/1
+https://github.com/pallets/jinja/issues/2290
+https://github.com/pallets/jinja/issues/1587
+https://github.com/pallets/jinja/issues/2232
+
+# Titles and bodies that are not in English
+https://github.com/yujian0815/fnmedia-ext/issues/165
+https://github.com/shuishuipingan/trae2api-hub/issues/34
+https://github.com/seasonstar/atmquant/issues/3
+https://github.com/igarin617/musk-test-management-prototype/issues/3
+https://github.com/TozanHD/subnational-politics/issues/16
+https://github.com/sidor0912/FunPayCardinal/issues/41
+https://github.com/trudenboy/ma-provider-zvuk-music/issues/195
+
+# Repository names with a dot
+https://github.com/socketio/socket.io/issues/438
+https://github.com/socketio/socket.io/issues/1942
+https://github.com/vercel/next.js/issues/16
+https://github.com/vercel/next.js/issues/17
+
+# Renamed or moved repositories (old address, GitHub redirects)
+https://github.com/tiangolo/fastapi/issues/1000
+https://github.com/tiangolo/fastapi/issues/5
+https://github.com/samuelcolvin/pydantic/issues/1000
+https://github.com/samuelcolvin/pydantic/issues/10
+
+# Pull requests at the issues address (must be refused)
+https://github.com/pallets/click/issues/1
+https://github.com/pallets/click/issues/2
+https://github.com/pallets/click/issues/3
+
+# Numbers that do not exist (must fail cleanly)
+https://github.com/pallets/click/issues/999999999
+https://github.com/psf/requests/issues/888888888
+https://github.com/pallets/flask/issues/0

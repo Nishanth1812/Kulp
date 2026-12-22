@@ -55,7 +55,7 @@ It takes the environment as an argument. Real code passes nothing and gets `os.e
 
 - **Pull requests are refused.** GitHub also serves them from the issues address, and a pull request's description often explains the fix.
 - **`as_of` hides the future.** Phase 5 tests Kulp on bugs that are already fixed, where a later comment may name the answer. Comments written *or edited* from that moment on are dropped.
-- **The token goes to GitHub's API only.** It is not copied along if GitHub redirects the request elsewhere. Without a token GitHub allows about 60 requests an hour.
+- **The token goes to GitHub's API only.** A renamed repository redirects within that API and keeps the token; a redirect to anywhere else loses it. Without a token GitHub allows about 60 requests an hour.
 - **Failures are one kind of error.** A wrong number, no network or a timeout all raise `RuntimeError` naming the request.
 - **Tests do not touch the network.** `fetch_issue` takes the function that does the request (`get`), so a test passes a dictionary lookup instead.
 
@@ -65,6 +65,18 @@ Two limits: only the first 100 comments are read, and `as_of` does not rewind th
 $ uv run python -c "from kulp.services.github import *; print(fetch_issue(*parse_issue_url('https://github.com/pallets/click/issues/3937')).keys())"
 dict_keys(['title', 'body', 'comments'])
 ```
+
+## Checking it against real issues
+
+The unit tests use made-up answers, so they only prove the code does what we thought GitHub does. [scripts/check_issues.py](../../scripts/check_issues.py) checks that belief on the 121 addresses in [issues.txt](../../scripts/issues.txt): busy, old and new issues from 20 Python projects, text that is not English, renamed repositories, pull requests and numbers that do not exist.
+
+Each issue is read twice, by `fetch_issue` and through GitHub's other API (GraphQL), and title, body, comments and the `as_of` cut must agree. Two separate routes agreeing is stronger evidence than the code agreeing with its own test.
+
+```
+GITHUB_TOKEN=$(gh auth token) uv run python scripts/check_issues.py
+```
+
+Result on 2026-12-22: 115 issues, 3 pull requests and 3 missing numbers, 2,408 comments compared, no differences. 12 of the issues have more than 100 comments, so Kulp saw only the first 100 of those.
 
 ## Worked example
 
@@ -80,14 +92,16 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 43 tests
+uv run pytest -q           # 57 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git.
 
 ## Problems we hit
 
-None yet. Note for Task 3: Docker Desktop must be running.
+**Renamed repositories lost the token.** GitHub redirects an old address such as `tiangolo/fastapi`, and the second request went out without the token, to stop it leaking to another site. Anonymous requests get only 60 an hour, and a renamed private repository would look missing. The fix keeps the token only when the redirect stays on `https://api.github.com/`.
+
+Note for Task 3: Docker Desktop must be running.
 
 ## Test yourself
 

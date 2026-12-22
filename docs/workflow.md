@@ -27,6 +27,12 @@ Commit messages are plain sentences with no prefixes.
 - It can only read the repository.
 - The actions are pinned to commit hashes, so a moved tag cannot change what runs.
 
+[live.yml](../.github/workflows/live.yml) is the second workflow. It runs the issue reader against real GitHub issues (see [Phase 1](how-it-works/1-reproduce.md#checking-it-against-real-issues)).
+
+- It runs on a push to `dev` only when the reader, `scripts/` or the workflow itself changes, because it depends on GitHub being up and takes a few minutes.
+- It uses the job's own read-only token. No secret needs to be added.
+- A failure can mean a bug, or that GitHub or a listed issue changed. The log names the address and what differs.
+
 Run the same checks before asking to push:
 
 ```
