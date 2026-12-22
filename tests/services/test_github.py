@@ -1,7 +1,9 @@
+import email.message
 import io
 import json
 import urllib.error
 import urllib.request
+import urllib.response
 
 import pytest
 
@@ -90,47 +92,96 @@ def test_fetch_issue_rejects_a_pull_request():
         fetch_issue("a", "b", 7, get=get)
 
 
+def reply(request, code=200, body=None, location=None):
+    headers = email.message.Message()
+    if location:
+        headers["location"] = location
+    data = io.BytesIO(json.dumps(body).encode())
+    response = urllib.response.addinfourl(data, headers, request.full_url, code)
+    response.msg = "reason"
+    return response
+
+
 @pytest.fixture
-def sent(monkeypatch):
-    """Catch the requests that would have gone to GitHub."""
-    requests = []
+def github(monkeypatch):
+    """Stand in for the network. Set `answer` to change what GitHub says."""
 
-    def urlopen(request, timeout):
-        requests.append(request)
-        body = {"title": "t", "body": "b"} if "/comments" not in request.full_url else []
-        return io.BytesIO(json.dumps(body).encode())
+    class Fake:
+        requests = []
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    return requests
+        def answer(self, request):
+            empty = [] if "/comments" in request.full_url else {"title": "t", "body": "b"}
+            return reply(request, body=empty)
+
+    fake = Fake()
+
+    def https_open(handler, request):
+        fake.requests.append(request)
+        return fake.answer(request)
+
+    def http_open(handler, request):
+        assert not request.has_header("Authorization"), "token sent without encryption"
+        raise urllib.error.URLError("plain http is refused in tests")
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", http_open)
+    return fake
 
 
-def test_requests_go_to_the_github_api(sent):
+def test_requests_go_to_the_github_api(github):
     fetch_issue("a", "b", 7)
-    assert [r.full_url for r in sent] == [
+    assert [r.full_url for r in github.requests] == [
         "https://api.github.com/repos/a/b/issues/7?per_page=100",
         "https://api.github.com/repos/a/b/issues/7/comments?per_page=100",
     ]
-    assert not sent[0].has_header("Authorization")
+    assert not github.requests[0].has_header("Authorization")
 
 
-def test_token_is_sent_but_not_carried_to_a_redirect(sent):
+def test_token_is_sent(github):
     fetch_issue("a", "b", 7, token="secret")
-    assert sent[0].unredirected_hdrs["Authorization"] == "Bearer secret"
-    assert "Authorization" not in sent[0].headers
+    assert [r.get_header("Authorization") for r in github.requests] == ["Bearer secret"] * 2
+
+
+def redirect_once(github, location):
+    """GitHub answers the first request with "it has moved to `location`"."""
+    normal = github.answer
+    github.answer = lambda request: (
+        reply(request, code=301, location=location) if len(github.requests) == 1 else normal(request)
+    )
+
+
+def test_token_follows_a_renamed_repository(github):
+    redirect_once(github, "https://api.github.com/repositories/1/issues/7?per_page=100")
+    assert fetch_issue("a", "b", 7, token="secret")["title"] == "t"
+    assert github.requests[1].get_header("Authorization") == "Bearer secret"
 
 
 @pytest.mark.parametrize(
-    "error",
-    [
-        urllib.error.HTTPError("url", 404, "Not Found", {}, None),
-        urllib.error.URLError("no network"),
-        TimeoutError("timed out"),
-    ],
+    "location",
+    ["https://evil.com/x", "https://api.github.com.evil.com/x", "http://api.github.com/x"],
 )
-def test_github_failure_names_the_request(monkeypatch, error):
-    def urlopen(request, timeout):
+def test_token_is_not_carried_anywhere_else(github, location):
+    redirect_once(github, location)
+    if location.startswith("https"):
+        fetch_issue("a", "b", 7, token="secret")
+        assert not github.requests[1].has_header("Authorization")
+    else:  # the fake refuses plain http and checks no token came with it
+        with pytest.raises(RuntimeError):
+            fetch_issue("a", "b", 7, token="secret")
+
+
+@pytest.mark.parametrize("code", [404, 403])
+def test_http_error_names_the_request(github, code):
+    github.answer = lambda request: reply(request, code=code)
+    with pytest.raises(RuntimeError, match="GitHub request /repos/a/b/issues/7 failed"):
+        fetch_issue("a", "b", 7)
+
+
+@pytest.mark.parametrize("error", [urllib.error.URLError("no network"), TimeoutError("timed out")])
+def test_network_failure_names_the_request(github, error):
+    def answer(request):
         raise error
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    github.answer = answer
     with pytest.raises(RuntimeError, match="GitHub request /repos/a/b/issues/7 failed"):
         fetch_issue("a", "b", 7)

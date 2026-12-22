@@ -22,16 +22,29 @@ def parse_issue_url(url: str) -> tuple[str, str, int]:
     return owner, repo, int(number)
 
 
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Keep the token when GitHub's API redirects to itself, as it does for renamed repositories."""
+
+    def redirect_request(self, request, fp, code, msg, headers, new_url):
+        moved = super().redirect_request(request, fp, code, msg, headers, new_url)
+        if moved and new_url.startswith(f"{API}/") and request.has_header("Authorization"):
+            moved.add_unredirected_header("Authorization", request.get_header("Authorization"))
+        return moved
+
+
+_opener = urllib.request.build_opener(_Redirects)
+
+
 def _get_json(path: str, token: str | None):
     request = urllib.request.Request(
         f"{API}{path}?per_page=100",
         headers={"Accept": "application/vnd.github+json", "User-Agent": "kulp"},
     )
     if token:
-        # An unredirected header is not copied to a redirect target, so the token stays with GitHub's API.
+        # Unredirected, so urllib never copies the token to another address by itself.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with _opener.open(request, timeout=30) as response:
             return json.load(response)
     except OSError as error:  # covers HTTP errors, no network and timeouts
         raise RuntimeError(f"GitHub request {path} failed: {error}") from error
