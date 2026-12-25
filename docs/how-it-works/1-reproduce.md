@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, and the model interface (Tasks 1–5 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface and fact extraction (Tasks 1–6 of 11).
 
 ## The pieces of Phase 1
 
@@ -13,7 +13,8 @@
 | 3 | Docker sandbox | yes |
 | 4 | The sandbox as an MCP server | yes |
 | 5 | Talking to the model | yes |
-| 6–8 | Extracting facts, building context, checking tests | no |
+| 6 | Extracting facts from the issue | yes |
+| 7–8 | Building context, checking tests | no |
 | 9–11 | Graph steps, command line, first real run | no |
 
 ## Project setup
@@ -141,6 +142,23 @@ There are two clients behind the same `complete` method, picked by `make_llm`. G
 
 **Tracing.** With `LANGFUSE_*` keys set, every call is recorded in Langfuse, including the prompt. Prompts contain the issue and code from the target project. Without keys, nothing is sent and nothing is printed.
 
+## Facts from the issue, without a model
+
+[analysis/extract.py](../../src/kulp/analysis/extract.py) reads what code can read reliably, so a weak model is not asked to.
+
+| Function | Finds | Example |
+|---|---|---|
+| `traceback_error` | the exception type and message at the end of the last traceback | `ValueError`, `bad date` |
+| `worked_version` | a version the reporter says was fine | "worked in 1.2.3" gives `1.2.3` |
+| `code_blocks` | fenced blocks that really are Python, `>>>` sessions included | the reporter's example |
+| `wrap_snippet` | turns that example into a test | see below |
+
+`wrap_snippet` puts the whole example inside `def test_kulp_issue():`. A failing import then fails the test, which is what the reporter saw, instead of stopping the file from loading. It rewrites the code from its syntax tree, not by indenting the text, so multi-line strings are unchanged, and it unwraps `if __name__ == "__main__":`, which would otherwise never run.
+
+When unsure these return nothing. A missed fact costs a model call later; a wrong one sends the run after the wrong bug.
+
+Run over the 121 real issues (115 are issues): an error type in 16, runnable code in 32, and a version in only 1. That one was a version of a library the project depends on (`urllib3`), not of the project, so later steps must treat it as a hint and check it.
+
 ## Worked example
 
 ```
@@ -155,7 +173,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 156 tests
+uv run pytest -q           # 206 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:

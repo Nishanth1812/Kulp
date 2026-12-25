@@ -7,7 +7,6 @@ a code block, YES or NO, or `NAME: value` lines.
 import logging
 import os
 import re
-import textwrap
 from collections.abc import Callable
 from typing import Protocol, TypeVar
 
@@ -17,6 +16,7 @@ from google.genai import types
 from langfuse import get_client
 from langfuse.openai import OpenAI  # the OpenAI client, with every call traced
 
+from kulp.analysis.extract import fenced_blocks
 from kulp.config import PROVIDERS, Settings
 
 if not os.environ.get("LANGFUSE_PUBLIC_KEY"):  # tracing is optional; do not warn about it on every call
@@ -104,14 +104,12 @@ def _without_thinking(text: str) -> str:
 
 def parse_code(text: str) -> str | None:
     """The last Python code block in the reply."""
-    blocks = re.findall(
-        r"^[ \t]*```[ \t]*([\w+-]*)[^\n]*\n(.*?)^[ \t]*```", _without_thinking(text), re.DOTALL | re.MULTILINE
-    )
+    blocks = fenced_blocks(_without_thinking(text))
     # An unlabelled block is often output or a command, so a labelled one wins.
     for wanted in (("python", "py", "python3"), ("",)):
-        found = [code for language, code in blocks if language.lower() in wanted]
+        found = [code for language, code in blocks if language in wanted]
         if found:
-            return textwrap.dedent(found[-1])
+            return found[-1]
     return None
 
 
