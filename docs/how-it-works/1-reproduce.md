@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface, fact extraction and context building (Tasks 1–7 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface, fact extraction, context building and test checks (Tasks 1–8 of 11).
 
 ## The pieces of Phase 1
 
@@ -15,7 +15,7 @@
 | 5 | Talking to the model | yes |
 | 6 | Extracting facts from the issue | yes |
 | 7 | Building context | yes |
-| 8 | Checking tests | no |
+| 8 | Checking tests | yes |
 | 9–11 | Graph steps, command line, first real run | no |
 
 ## Project setup
@@ -175,6 +175,27 @@ A long class is shown as its method signatures, a long function is cut, and no s
 
 **Safety.** The repository is a stranger's and is read on your machine, so a link that points outside the checkout is never followed. Otherwise a repository could have your files sent to the model.
 
+## Deciding whether a test reproduces the bug
+
+A failing test proves nothing by itself: it may fail because the test is wrong. [analysis/gates.py](../../src/kulp/analysis/gates.py) filters in three stages, cheapest first.
+
+1. **`static_check`, before running.** The test must parse, have a `test_` function, actually use the project, and not fail on purpose. Without the last rule a model could write `raise ValueError("invalid date")` and look exactly right.
+2. **`mechanical_verdict`, after running.** Code decides the clear cases.
+
+| What happened | Verdict |
+|---|---|
+| The test passed, errored or timed out | reject |
+| `ImportError`, `NameError` and similar, when the issue reports something else | reject (the test is broken) |
+| A different exception from the reported one | reject |
+| The reported exception with the reported message | accept |
+| Anything else, including a bare `AssertionError` | unsure |
+
+3. **`judge_failure`, only when unsure.** The model is asked three times whether the failure is the reported problem, and all three answers must be yes. The questions are asked at a temperature above zero, otherwise it would be one answer repeated.
+
+Messages are compared without file paths and object addresses, which differ between machines, and a match shorter than 10 characters does not count.
+
+Checked against real code: of 697 tests in `click` and `requests`, `static_check` rejected 4, none of which runs the project inside the test (two run it in a separate Python process, which this check cannot see). For 11 kinds of error, the text a user would paste and what pytest reports matched in 9 and went to the model in 2.
+
 ## Worked example
 
 ```
@@ -189,7 +210,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 228 tests
+uv run pytest -q           # 274 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
