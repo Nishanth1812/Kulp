@@ -1,0 +1,236 @@
+import subprocess
+
+import pytest
+
+from kulp.sandbox.docker import checkout, install, parse_junit, run_test
+
+SUITE = "<testsuites><testsuite>{}</testsuite></testsuites>"
+
+
+def case(inside="", name="a"):
+    return f'<testcase classname="t" name="{name}">{inside}</testcase>'
+
+
+def failure(message, tag="failure", text="trace"):
+    return SUITE.format(case(f'<{tag} message="{message}">{text}</{tag}>'))
+
+
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        ("ValueError: bad", "ValueError"),
+        ("click.exceptions.BadParameter: nope", "BadParameter"),
+        ("KeyError", "KeyError"),
+        ("assert 1 == 2", "AssertionError"),
+        ("something odd happened", None),
+    ],
+)
+def test_parse_junit_failure_gives_exception_type(message, expected):
+    result = parse_junit(failure(message))
+    assert (result.outcome, result.exception_type, result.failed_ids) == ("failed", expected, ["t::a"])
+    assert result.message == message
+
+
+def test_parse_junit_passed():
+    assert parse_junit(SUITE.format(case())).outcome == "passed"
+
+
+def test_parse_junit_collection_error_is_error():
+    text = "tests/x.py:1: in &lt;module&gt;\nE   ModuleNotFoundError: No module named 'nope'"
+    result = parse_junit(failure("collection failure", tag="error", text=text))
+    assert (result.outcome, result.exception_type) == ("error", "ModuleNotFoundError")
+
+
+def test_parse_junit_failure_wins_over_error():
+    xml = SUITE.format(case('<error message="failed on setup"/>', "a") + case('<failure message="ValueError: x"/>', "b"))
+    result = parse_junit(xml)
+    assert (result.outcome, result.exception_type, result.failed_ids) == ("failed", "ValueError", ["t::a", "t::b"])
+
+
+@pytest.mark.parametrize("xml", ["", "<testsuite", SUITE.format(""), SUITE.format(case("<skipped/>"))])
+def test_parse_junit_nothing_ran_is_error(xml):
+    assert parse_junit(xml).outcome == "error"
+
+
+class FakeDocker:
+    """Records each command. `xml` is what a test run reports; `fail` names a docker step that fails."""
+
+    def __init__(self, xml=SUITE.format(case()), fail=None, hang=None):
+        self.calls, self.xml, self.fail, self.hang = [], xml, fail, hang
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((argv, kwargs))
+        step = argv[1]
+        if step == self.hang:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        if step == self.fail:
+            return subprocess.CompletedProcess(argv, 1, b"", b"it broke")
+        out = f"the log\n{argv[-1]}\n{self.xml}".encode() if step == "run" else b""
+        return subprocess.CompletedProcess(argv, 0, out, b"")
+
+    def argv(self, step):
+        return next(argv for argv, _ in self.calls if argv[1] == step)
+
+    def steps(self):
+        return [argv[1] for argv, _ in self.calls]
+
+
+def test_run_test_reports_the_result_and_log(tmp_path):
+    docker = FakeDocker(xml=failure("ValueError: bad"))
+    result = run_test("w1", "tests/test_kulp_1.py", "code", tmp_path, run=docker)
+    assert (result.outcome, result.exception_type) == ("failed", "ValueError")
+    assert result.log_tail.strip() == "the log"
+
+
+def test_run_test_is_locked_down(tmp_path):
+    docker = FakeDocker()
+    run_test("w1", "tests/test_kulp_1.py", "secret code", tmp_path, run=docker)
+    argv = docker.argv("run")
+    assert argv[argv.index("--network") + 1] == "none"
+    assert argv[argv.index("--pull") + 1] == "never"
+    for flag in ["--rm", "--memory", "--cpus", "--pids-limit", "--cap-drop", "--security-opt"]:
+        assert flag in argv
+    assert not {"-e", "-v", "--env", "--volume", "--env-file", "--mount", "--privileged"} & set(argv)
+    assert not any("secret code" in part for part in argv)  # the code goes in on stdin
+    assert docker.calls[0][1]["input"] == b"secret code"
+
+
+def test_run_test_without_code_runs_the_suite(tmp_path):
+    docker = FakeDocker()
+    assert run_test("w1", ".", None, tmp_path, run=docker).outcome == "passed"
+    assert docker.calls[0][1]["input"] is None
+
+
+@pytest.mark.parametrize(
+    "path", ["../test_kulp_1.py", "/etc/test_kulp_1.py", "setup.py", "tests/conftest.py", "-x/test_kulp_1.py"]
+)
+def test_run_test_refuses_bad_path(tmp_path, path):
+    with pytest.raises(ValueError, match="path"):
+        run_test("w1", path, "code", tmp_path, run=FakeDocker())
+
+
+@pytest.mark.parametrize("path", ["../tests", "/src", "--co", "tests/../.."])
+def test_run_test_refuses_bad_path_without_code(tmp_path, path):
+    with pytest.raises(ValueError, match="path"):
+        run_test("w1", path, None, tmp_path, run=FakeDocker())
+
+
+@pytest.mark.parametrize("workspace_id", ["", "-x", "../x", "a b", "a:b"])
+def test_bad_workspace_id_is_refused(tmp_path, workspace_id):
+    with pytest.raises(ValueError, match="workspace"):
+        run_test(workspace_id, ".", None, tmp_path, run=FakeDocker())
+    with pytest.raises(ValueError, match="workspace"):
+        install(workspace_id, tmp_path, run=FakeDocker())
+
+
+def test_timeout_kills_container(tmp_path):
+    docker = FakeDocker(hang="run")
+    assert run_test("w1", "tests/test_kulp_1.py", "code", tmp_path, run=docker).outcome == "timeout"
+    name = docker.argv("run")[docker.argv("run").index("--name") + 1]
+    assert docker.argv("kill") == ["docker", "kill", name]
+
+
+def test_docker_failure_is_an_error_with_its_message(tmp_path):
+    result = run_test("w1", ".", None, tmp_path, run=FakeDocker(fail="run"))
+    assert result.outcome == "error" and "it broke" in result.log_tail
+
+
+def workspace(tmp_path, pyproject=""):
+    path = tmp_path / "ws" / "w1"
+    path.mkdir(parents=True)
+    (path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+
+
+def test_install_saves_an_image_and_removes_the_container(tmp_path):
+    workspace(tmp_path)
+    docker = FakeDocker()
+    result = install("w1", tmp_path, run=docker)
+    assert (result.ok, result.cache_key) == (True, "kulp-ws:w1")
+    assert docker.steps() == ["create", "cp", "start", "commit", "rm"]
+    create = docker.argv("create")
+    assert not {"-e", "-v", "--env", "--volume", "--mount", "--privileged"} & set(create)
+    assert "--group" not in create[-1]
+
+
+def test_install_includes_the_projects_test_groups(tmp_path):
+    workspace(tmp_path, '[dependency-groups]\ntests = ["pytest"]\ndocs = ["sphinx"]\n')
+    docker = FakeDocker()
+    install("w1", tmp_path, run=docker)
+    script = docker.argv("create")[-1]
+    assert "--group /src/pyproject.toml:tests" in script and "docs" not in script
+
+
+@pytest.mark.parametrize("step", ["create", "cp", "start", "commit"])
+def test_install_failure_is_reported_and_cleaned_up(tmp_path, step):
+    workspace(tmp_path, "not = valid = toml")
+    docker = FakeDocker(fail=step)
+    result = install("w1", tmp_path, run=docker)
+    assert not result.ok and result.cache_key is None and "it broke" in result.log_tail
+    assert docker.steps()[-1] == "rm"
+
+
+def test_install_timeout_kills_the_container(tmp_path):
+    workspace(tmp_path)
+    docker = FakeDocker(hang="start")
+    result = install("w1", tmp_path, run=docker)
+    assert not result.ok and "timed out" in result.log_tail
+    assert docker.steps()[-2:] == ["kill", "rm"]
+
+
+def test_install_without_checkout_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="workspace"):
+        install("w1", tmp_path, run=FakeDocker())
+
+
+def git(path, *args):
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
+    done = subprocess.run(["git", "-C", str(path), *identity, *args], check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def commit_file(repo, text):
+    (repo / "a.txt").write_bytes(text)
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-m", "c")
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    path = tmp_path / "origin"
+    path.mkdir()
+    git(path, "init")
+    commit_file(path, b"one\n")
+    return path
+
+
+def test_checkout_gets_the_commit_as_it_is(tmp_path, repo):
+    first = git(repo, "rev-parse", "HEAD")
+    commit_file(repo, b"two\n")
+    ws = checkout(str(repo), first, tmp_path / "work")
+    assert ws.commit == first
+    assert (tmp_path / "work" / "ws" / ws.id / "a.txt").read_bytes() == b"one\n"  # no Windows line endings
+
+
+def test_checkout_sees_commits_made_after_the_first_clone(tmp_path, repo):
+    checkout(str(repo), "HEAD", tmp_path / "work")
+    second = commit_file(repo, b"two\n")
+    assert checkout(str(repo), "HEAD", tmp_path / "work").commit == second
+
+
+def test_checkout_leaves_no_trace_of_this_machine(tmp_path, repo):
+    ws = checkout(str(repo), "HEAD", tmp_path / "work")
+    git_dir = tmp_path / "work" / "ws" / ws.id / ".git"
+    assert git_dir.is_dir() and "mirrors" not in (git_dir / "config").read_text()
+    assert not (git_dir / "logs").exists()
+
+
+def test_checkout_unknown_commit_fails(tmp_path, repo):
+    with pytest.raises(RuntimeError, match="git"):
+        checkout(str(repo), "0" * 40, tmp_path / "work")
+
+
+@pytest.mark.parametrize("url, commit", [("--upload-pack=x", "HEAD"), ("u", "--force"), ("u", "")])
+def test_checkout_refuses_option_like_values(tmp_path, url, commit):
+    with pytest.raises(ValueError):
+        checkout(url, commit, tmp_path)

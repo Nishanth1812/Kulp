@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader (Tasks 1–2 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox (Tasks 1–3 of 11).
 
 ## The pieces of Phase 1
 
@@ -10,7 +10,8 @@
 |---|---|---|
 | 1 | Project setup, settings, data models | yes |
 | 2 | Reading an issue from GitHub | yes |
-| 3–4 | Docker sandbox and its MCP server | no |
+| 3 | Docker sandbox | yes |
+| 4 | The sandbox as an MCP server | no |
 | 5 | Talking to the model | no |
 | 6–8 | Extracting facts, building context, checking tests | no |
 | 9–11 | Graph steps, command line, first real run | no |
@@ -78,6 +79,28 @@ GITHUB_TOKEN=$(gh auth token) uv run python scripts/check_issues.py
 
 Result on 2026-12-22: 115 issues, 3 pull requests and 3 missing numbers, 2,408 comments compared, no differences. 12 of the issues have more than 100 comments, so Kulp saw only the first 100 of those.
 
+## The sandbox
+
+[sandbox/docker.py](../../src/kulp/sandbox/docker.py) runs a stranger's repository, and a test a model wrote, without letting either touch your machine. It has three steps.
+
+1. **`checkout`** keeps one local mirror of each repository and makes a fresh folder for one commit. Files keep their Unix line endings, even on Windows, and nothing in the folder names a path on your machine.
+2. **`install`** starts a container, copies the folder in, installs the project and its test libraries, and saves the result as an image named `kulp-ws:<id>`. This is the slow step, done once.
+3. **`run_test`** starts a new container from that image, writes the test file from standard input, runs pytest and reads its report. The container is deleted afterwards.
+
+`parse_junit` turns pytest's report into `passed`, `failed`, `error` or `timeout`, plus the exception type. `error` means no test really ran (a syntax error, a missing module, everything skipped), so it never counts as reproducing a bug.
+
+| Protection | How |
+|---|---|
+| Your keys and files | No environment variables and no folders are passed to a container |
+| Network during tests | `--network none` |
+| Runaway code | Limits on memory, CPU and processes, and a time limit that kills the container |
+| Extra rights | All Linux capabilities dropped, no gaining new ones |
+| A test faking its own result | The report follows a marker that is random for every run |
+
+Two limits. **Installing has network access**, because libraries must be downloaded, and the project's own install code runs then. It gets no keys, but it can reach services on your network and your machine. And images are not cleaned up: `docker images kulp-ws` lists them.
+
+Tried on `pallets/click`: install took 20 seconds (with the base image already downloaded, 1.5 GB), a test that opens a connection failed with `Network is unreachable`, an endless loop was stopped at its time limit, and click's own suite gave 2,658 passes and 24 failures. The image lacks the `less` program, which the failing pager tests shown in the log appear to need.
+
 ## Worked example
 
 ```
@@ -92,7 +115,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 57 tests
+uv run pytest -q           # 103 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git.
@@ -101,7 +124,9 @@ Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 o
 
 **Renamed repositories lost the token.** GitHub redirects an old address such as `tiangolo/fastapi`, and the second request went out without the token, to stop it leaking to another site. Anonymous requests get only 60 an hour, and a renamed private repository would look missing. The fix keeps the token only when the redirect stays on `https://api.github.com/`.
 
-Note for Task 3: Docker Desktop must be running.
+**Some projects list test libraries in a new place.** `click` puts them under `[dependency-groups]`, which installing the project does not include. `install` now asks for the groups named `test`, `tests`, `testing` and `dev`.
+
+Docker Desktop must be running for real runs. The unit tests do not need it.
 
 ## Test yourself
 
