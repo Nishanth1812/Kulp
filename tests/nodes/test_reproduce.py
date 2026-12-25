@@ -157,3 +157,10 @@ def test_a_repeated_test_keeps_the_reason_it_was_rejected(tmp_path):
     out = reproduce(state, deps)
     assert "already tried" in out["reason"] and "test passed" in out["reason"]
     assert "test passed" in deps.llm.prompts[-1] and deps.sandbox.run_count == 1
+
+
+def test_a_provider_failure_while_judging_keeps_what_was_already_found(tmp_path):
+    # The first test is accepted in code; the second needs the model's vote, which is not there.
+    state, deps = setup(tmp_path, [MATCH, ODD], replies=FailsAfter([test_code(1), test_code(2)]))
+    out = reproduce(state, deps)
+    assert out["status"] == "reproduced" and out["head_run"] == MATCH and len(out["candidates"]) == 1

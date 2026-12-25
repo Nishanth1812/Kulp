@@ -88,31 +88,30 @@ def reproduce(state: RunState, deps: Deps) -> dict:
 
     search = _Search(state, deps, packages)
     path = _test_path(Path(state.repo_dir), report.issue_number)
-    # The reporter's own code first: it needs no model at all.
-    for snippet in report.snippets:
-        if len(search.accepted) < WANTED:
-            search.attempt(wrap_snippet(snippet, path))
+    try:
+        # The reporter's own code first: it needs no model at all.
+        for snippet in report.snippets:
+            if len(search.accepted) < WANTED:
+                search.attempt(wrap_snippet(snippet, path))
 
-    tries = 0
-    # A snippet that fails with the reported message is the best evidence there can be.
-    if not any(strength == 0 for strength, *_ in search.accepted):
-        limit = deps.settings.context_chars - 200
-        skeleton = _skeleton(report, state.repo_dir, packages)
-        fixed = len(_prompt(report, skeleton, "", "x" * MAX_REASON, limit))
-        context = gather_context(state.repo_dir, report, max(limit - fixed - 50, 0))
-        while tries < deps.settings.attempts and len(search.accepted) < WANTED:
-            tries += 1
-            prompt = _prompt(report, skeleton, context, search.problem, limit)
-            try:
+        tries = 0
+        # A snippet that fails with the reported message is the best evidence there can be.
+        if not any(strength == 0 for strength, *_ in search.accepted):
+            limit = deps.settings.context_chars - 200
+            skeleton = _skeleton(report, state.repo_dir, packages)
+            fixed = len(_prompt(report, skeleton, "", "x" * MAX_REASON, limit))
+            context = gather_context(state.repo_dir, report, max(limit - fixed - 50, 0))
+            while tries < deps.settings.attempts and len(search.accepted) < WANTED:
+                tries += 1
+                prompt = _prompt(report, skeleton, context, search.problem, limit)
                 code = ask(deps.llm, SYSTEM, prompt, "reproduce", parse_code, temperature=0.0 if tries == 1 else 0.7)
-            except LLMError:
-                if search.accepted:  # what was found still stands
-                    break
-                raise
-            if code is None:
-                search.problem = "the reply had no Python code block"
-                continue
-            search.attempt(ReproTest(path=path, code=code))
+                if code is None:
+                    search.problem = "the reply had no Python code block"
+                    continue
+                search.attempt(ReproTest(path=path, code=code))
+    except LLMError:  # writing or judging a test: what was found before the failure still stands
+        if not search.accepted:
+            raise
 
     if not search.accepted:
         reason = f"no test failed the way the issue describes after {tries} model attempts"
