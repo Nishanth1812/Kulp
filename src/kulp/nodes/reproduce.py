@@ -63,7 +63,8 @@ def _skeleton(report: BugReport, repo_dir: str, packages: set[str]) -> str:
 def _prompt(report: BugReport, skeleton: str, context: str, problem: str, limit: int) -> str:
     told = f"Expected: {report.expected}\nActual: {report.actual}" if report.expected or report.actual else ""
     error = f"Reported error: {report.exception_type}: {report.error_message or ''}" if report.exception_type else ""
-    issue = "\n".join(filter(None, [report.title, report.summary, told or report.body, error]))
+    # The reporter's own text too: a one-line summary drops the example code a test should be built from.
+    issue = "\n".join(filter(None, [report.title, report.summary, told, error, report.body]))
     parts = [
         "Write one pytest test file that FAILS now because of this bug and will PASS once it is fixed.\n"
         "The test asserts the CORRECT behaviour. Do not raise the error yourself.\n"

@@ -123,8 +123,8 @@ def mechanical_verdict(report: BugReport, run: RunResult) -> tuple[str, str]:
 def _question(report: BugReport, code: str, run: RunResult, limit: int) -> str:
     room = max(limit - 500, 0)  # what is left for the run's own text after the fixed wording
     share = lambda part: int(room * part)
-    expected_and_actual = f"Expected: {report.expected}\nActual: {report.actual}"
-    issue = expected_and_actual if report.expected or report.actual else report.body
+    told = f"Expected: {report.expected}\nActual: {report.actual}\n" if report.expected or report.actual else ""
+    issue = told + report.body
     log = run.log_tail[max(len(run.log_tail) - share(0.2), 0) :]  # the end of a log holds the error
     return (
         f"<issue>\n{report.title[: share(0.05)]}\n{issue[: share(0.3)]}\n</issue>\n\n"

@@ -164,3 +164,10 @@ def test_a_provider_failure_while_judging_keeps_what_was_already_found(tmp_path)
     state, deps = setup(tmp_path, [MATCH, ODD], replies=FailsAfter([test_code(1), test_code(2)]))
     out = reproduce(state, deps)
     assert out["status"] == "reproduced" and out["head_run"] == MATCH and len(out["candidates"]) == 1
+
+
+def test_the_model_sees_the_reporters_own_code_as_well_as_the_summary(tmp_path):
+    state, deps = setup(tmp_path, [MATCH], expected="nothing", actual="something")
+    state.report.body = "```python\nclass AllowedKeys(set):\n    def __call__(self, key): ...\n```"
+    reproduce(state, deps)
+    assert "def __call__(self, key)" in deps.llm.prompts[0] and "Expected: nothing" in deps.llm.prompts[0]

@@ -134,3 +134,11 @@ def test_the_question_stays_within_the_limit(limit):
     run = RunResult(outcome="failed", exception_type="AssertionError", message=big, log_tail=big)
     judge_failure(report, big, run, llm, limit=limit)
     assert len(llm.prompts[0]) <= max(limit, 500)  # the wording alone needs a few hundred
+
+
+def test_the_judge_sees_the_reporters_own_code_as_well_as_the_summary():
+    llm = FakeLLM(["NO"])
+    report = bug_report(body="allowed = AllowedKeys()", expected="nothing", actual="something")
+    run = RunResult(outcome="failed", exception_type="AssertionError", message="assert 1 == 2")
+    judge_failure(report, "def test_a(): ...", run, llm)
+    assert "AllowedKeys()" in llm.prompts[0] and "Expected: nothing" in llm.prompts[0]
