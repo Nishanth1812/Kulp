@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader and the Docker sandbox (Tasks 1–3 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server (Tasks 1–4 of 11).
 
 ## The pieces of Phase 1
 
@@ -11,7 +11,7 @@
 | 1 | Project setup, settings, data models | yes |
 | 2 | Reading an issue from GitHub | yes |
 | 3 | Docker sandbox | yes |
-| 4 | The sandbox as an MCP server | no |
+| 4 | The sandbox as an MCP server | yes |
 | 5 | Talking to the model | no |
 | 6–8 | Extracting facts, building context, checking tests | no |
 | 9–11 | Graph steps, command line, first real run | no |
@@ -101,6 +101,24 @@ Two limits. **Installing has network access**, because libraries must be downloa
 
 Tried on `pallets/click`: install took 20 seconds (with the base image already downloaded, 1.5 GB), a test that opens a connection failed with `Network is unreachable`, an endless loop was stopped at its time limit, and click's own suite gave 2,658 passes and 24 failures. The image lacks the `less` program, which the failing pager tests shown in the log appear to need.
 
+## The sandbox as an MCP server
+
+MCP (Model Context Protocol) is a standard way for one program to offer "tools" to another. The sandbox offers three: `checkout_commit`, `install_project` and `run_test`.
+
+- [sandbox/server.py](../../src/kulp/sandbox/server.py) is only a wrapper: each tool calls the matching function in `docker.py`.
+- [sandbox/client.py](../../src/kulp/sandbox/client.py) is what the rest of Kulp uses. `Sandbox` starts one session, keeps it open for the whole run, and offers ordinary methods, so no other code has to deal with async.
+
+```python
+with Sandbox(server_process(settings.workdir)) as sandbox:
+    workspace = sandbox.checkout("https://github.com/pallets/click", "HEAD")
+    sandbox.install(workspace.id)
+    result = sandbox.run_test(workspace.id, "tests/test_basic.py")
+```
+
+The server runs as a separate process and talks to the client over its standard input and output. The MCP library passes it only basic variables such as `PATH`, so your model key and GitHub token never reach the part that handles untrusted code. In tests the client connects to the server object directly, with no second process.
+
+Why MCP and not plain function calls: the build plan asks for it, and it keeps the sandbox usable by any other MCP client.
+
 ## Worked example
 
 ```
@@ -115,7 +133,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 103 tests
+uv run pytest -q           # 113 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git.
@@ -125,6 +143,10 @@ Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 o
 **Renamed repositories lost the token.** GitHub redirects an old address such as `tiangolo/fastapi`, and the second request went out without the token, to stop it leaking to another site. Anonymous requests get only 60 an hour, and a renamed private repository would look missing. The fix keeps the token only when the redirect stays on `https://api.github.com/`.
 
 **Some projects list test libraries in a new place.** `click` puts them under `[dependency-groups]`, which installing the project does not include. `install` now asks for the groups named `test`, `tests`, `testing` and `dev`.
+
+**The MCP library hides error messages.** A tool that raised an error reached the client as just "Error executing tool run_test". The server now passes the reason on.
+
+**Slow start-up can look like a hang.** On the development machine, starting Python with these libraries has taken anything from a few seconds to over a minute, and the separate-process test from 4 to 40 seconds. Short time limits reported it as stuck; with longer ones it always finished.
 
 Docker Desktop must be running for real runs. The unit tests do not need it.
 

@@ -14,6 +14,7 @@ Each entry: what was chosen, what else was possible, and why.
 | Settings read once into one typed object | Reading `os.environ` where needed | A missing or bad value fails at start-up with its name, not halfway through a paid run |
 | Secrets have `repr=False` | Plain fields | Printing the settings, or a traceback that includes them, does not leak keys |
 | Sandbox image is uv's full image with Python 3.12 included | The bare uv image | Python is not downloaded during each install, and git and a compiler are there |
+| The sandbox server gets no keys from the client | Passing the whole environment | The part that handles untrusted code has nothing worth stealing |
 | Sandbox drives the `docker` command | The Docker Python library, or folder mounts | One less dependency, and the same behaviour on Windows and Linux |
 | Reading GitHub uses its REST API; writing uses GitHub's MCP server | One of the two for both | Reading is two simple requests; the plan calls for MCP for actions |
 | Code that talks to an outside service is also checked against the real service, outside `tests/` | Only made-up answers in unit tests | Unit tests cannot show that our idea of the service is right. It found a lost token on renamed repositories |
