@@ -150,3 +150,10 @@ def test_a_provider_failure_with_nothing_found_is_an_error(tmp_path):
     state, deps = setup(tmp_path, [MATCH], replies=FailsAfter([]))
     with pytest.raises(LLMError):
         reproduce(state, deps)
+
+
+def test_a_repeated_test_keeps_the_reason_it_was_rejected(tmp_path):
+    state, deps = setup(tmp_path, [PASSED], replies=[test_code(1)] * 8)
+    out = reproduce(state, deps)
+    assert "already tried" in out["reason"] and "test passed" in out["reason"]
+    assert "test passed" in deps.llm.prompts[-1] and deps.sandbox.run_count == 1

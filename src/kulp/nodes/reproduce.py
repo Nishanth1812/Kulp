@@ -22,16 +22,19 @@ class _Search:
         self.report, self.deps, self.packages = state.report, deps, packages
         self.workspace_id = Path(state.repo_dir).name
         self.accepted: list[tuple[int, ReproTest, RunResult, str]] = []  # strength, test, run, why
-        self.seen: set[str] = set()
+        self.seen: dict[str, str] = {}  # code -> why it was rejected, "" if it was not
         self.problem = ""
 
     def attempt(self, test: ReproTest) -> None:
         if test.code in self.seen:
+            earlier = self.seen[test.code]
             self.problem = "that test was already tried; write a different one"
+            if earlier:  # without the reason, the next question has nothing to learn from
+                self.problem += f" (it was rejected: {earlier})"
             return
-        self.seen.add(test.code)
+        self.seen[test.code] = ""
         if problem := static_check(test.code, self.packages):
-            self.problem = problem
+            self.problem = self.seen[test.code] = problem
             return
         run = self.deps.sandbox.run_test(self.workspace_id, test.path, test.code)
         limit = self.deps.settings.context_chars - 200  # room for the retry line `ask` may add
@@ -40,7 +43,7 @@ class _Search:
             strength = 0 if mechanical_verdict(self.report, run)[0] == "accept" else 1
             self.accepted.append((strength, test, run, why))
         else:
-            self.problem = why
+            self.problem = self.seen[test.code] = why
 
 
 def _test_path(repo: Path, number: int) -> str:
