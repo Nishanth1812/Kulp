@@ -38,6 +38,7 @@ The model writing the test saw only the title and three one-line summaries. The 
 
 ## Limits of this run
 
+- The table is from before the final review's fixes to the test checks; it was not rerun.
 - One run per issue and model, from one small project. Results vary between runs; treat the counts as a first look, not a rate.
 - No Langfuse keys were set, so **there are no traces**. The plan asks for one per run.
 - No run ended "could not reproduce", so that ending was not seen with a real model.

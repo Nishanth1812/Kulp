@@ -33,7 +33,7 @@
 
 [config.py](../../src/kulp/config.py) reads environment variables into one `Settings` object.
 
-`from_env` does three things in order: it checks the provider is one of the three, looks up that provider's key variable in the `PROVIDERS` table, and fills optional values. A blank value counts as not set, because `.env` files are full of blank lines. Numbers arrive as text, and Pydantic converts them or rejects them.
+`from_env` does three things in order: it checks the provider is one of the three, looks up that provider's key variable in the `PROVIDERS` table, and fills optional values. A blank value counts as not set, because `.env` files are full of blank lines. Numbers arrive as text, and Pydantic converts them or rejects them. `KULP_CONTEXT_CHARS` must be at least 1000; less cannot hold a question.
 
 It takes the environment as an argument. Real code passes nothing and gets `os.environ`; tests pass a dictionary, so they never depend on your machine.
 
@@ -156,7 +156,7 @@ There are two clients behind the same `complete` method, picked by `make_llm`. G
 | `code_blocks` | fenced blocks that really are Python, `>>>` sessions included | the reporter's example |
 | `wrap_snippet` | turns that example into a test | see below |
 
-`wrap_snippet` puts the whole example inside `def test_kulp_issue():`. A failing import then fails the test, which is what the reporter saw, instead of stopping the file from loading. It rewrites the code from its syntax tree, not by indenting the text, so multi-line strings are unchanged, and it unwraps `if __name__ == "__main__":`, which would otherwise never run.
+`wrap_snippet` puts the whole example inside `def test_kulp_issue():`. A failing import then fails the test, which is what the reporter saw, instead of stopping the file from loading. It rewrites the code from its syntax tree, not by indenting the text, so multi-line strings are unchanged, and it unwraps `if __name__ == "__main__":`, which would otherwise never run. A pasted `test_` function that takes no arguments is also called, or it would be defined and never run.
 
 When unsure these return nothing. A missed fact costs a model call later; a wrong one sends the run after the wrong bug.
 
@@ -181,18 +181,18 @@ A long class is shown as its method signatures, a long function is cut, and no s
 
 A failing test proves nothing by itself: it may fail because the test is wrong. [analysis/gates.py](../../src/kulp/analysis/gates.py) filters in three stages, cheapest first.
 
-1. **`static_check`, before running.** The test must parse, have a `test_` function, actually use the project, and not fail on purpose. Without the last rule a model could write `raise ValueError("invalid date")` and look exactly right.
+1. **`static_check`, before running.** The test must parse, have a `test_` function, use the project in every test function, and not fail on purpose. Without the last rule a model could write `raise ValueError("invalid date")` and look exactly right.
 2. **`mechanical_verdict`, after running.** Code decides the clear cases.
 
 | What happened | Verdict |
 |---|---|
 | The test passed, errored or timed out | reject |
 | `ImportError`, `NameError` and similar, when the issue reports something else | reject (the test is broken) |
-| A different exception from the reported one | reject |
+| A different exception from the reported one (a reported `ImportError` also matches `ModuleNotFoundError` with the same message) | reject |
 | The reported exception with the reported message | accept |
 | Anything else, including a bare `AssertionError` | unsure |
 
-3. **`judge_failure`, only when unsure.** The model is asked three times whether the failure is the reported problem, and all three answers must be yes. The questions are asked at a temperature above zero, otherwise it would be one answer repeated.
+3. **`judge_failure`, only when unsure.** The model is asked three times whether the failure is the reported problem, and all three answers must be yes. The questions are asked at a temperature above zero, otherwise it would be one answer repeated. In the real runs this vote said yes to nearly everything, so a result that rests on it says "read the test".
 
 Messages are compared without file paths and object addresses, which differ between machines, and a match shorter than 10 characters does not count.
 
@@ -268,7 +268,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 334 tests
+uv run pytest -q           # 354 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
@@ -278,6 +278,8 @@ uv run --env-file .env python -c "from kulp.config import Settings; from kulp.se
 ```
 
 ## Problems we hit
+
+**Found by the final review.** A traceback pasted inside a list, or cut off before its last line, could make `Expected:` look like the exception type, and then every correct test was rejected. `pytest.raises` seeing nothing was read as an exception called `Failed`. A pasted pytest test was defined but never called. Commands inside the sandbox server could read the pipe it talks to the client through.
 
 **Blank tracing keys still sent traces.** `.env.example` leaves the Langfuse keys empty, and Langfuse counts an empty key as set. It sent every prompt and got back `401 Unauthorized`. Tracing is now switched off unless both keys have a value.
 
