@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server (Tasks 1–4 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, and the model interface (Tasks 1–5 of 11).
 
 ## The pieces of Phase 1
 
@@ -12,7 +12,7 @@
 | 2 | Reading an issue from GitHub | yes |
 | 3 | Docker sandbox | yes |
 | 4 | The sandbox as an MCP server | yes |
-| 5 | Talking to the model | no |
+| 5 | Talking to the model | yes |
 | 6–8 | Extracting facts, building context, checking tests | no |
 | 9–11 | Graph steps, command line, first real run | no |
 
@@ -119,6 +119,28 @@ The server runs as a separate process and talks to the client over its standard 
 
 Why MCP and not plain function calls: the build plan asks for it, and it keeps the sandbox usable by any other MCP client.
 
+## Talking to the model
+
+[services/llm.py](../../src/kulp/services/llm.py) is the only place that calls a model. Everything else calls `ask`:
+
+```python
+answer = ask(llm, system, question, "judge", parse_yes_no)   # True, False or None
+```
+
+A weak model cannot be trusted to return JSON, so the program asks for one of three simple shapes and reads it in code:
+
+| Parser | Accepts | Gives `None` when |
+|---|---|---|
+| `parse_code` | the last Python code block | there is no complete block |
+| `parse_yes_no` | a reply that starts with a plain yes or no | the answer is hedged, such as "not sure" or "yes and no" |
+| `parse_fields` | `NAME: value` lines | any name is missing or empty |
+
+If the reply cannot be read, `ask` asks once more and names the format. After that it returns `None`, and the caller must treat that as "no answer", never as a guess. All three parsers throw away a reasoning model's `<think>` text first.
+
+There are two clients behind the same `complete` method, picked by `make_llm`. Groq and OpenRouter use the `openai` library; Gemini uses Google's. Both wait and retry on rate limits. If the provider still gives nothing, they raise `LLMError`, which means "the service failed", not "the model answered badly".
+
+**Tracing.** With `LANGFUSE_*` keys set, every call is recorded in Langfuse, including the prompt. Prompts contain the issue and code from the target project. Without keys, nothing is sent and nothing is printed.
+
 ## Worked example
 
 ```
@@ -133,10 +155,14 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 113 tests
+uv run pytest -q           # 156 tests
 ```
 
-Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git.
+Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
+
+```
+uv run --env-file .env python -c "from kulp.config import Settings; from kulp.services.llm import make_llm; print(make_llm(Settings.from_env()).complete('Answer briefly.', 'Say YES.', 'hello'))"
+```
 
 ## Problems we hit
 

@@ -1,0 +1,163 @@
+"""Ask a model a small question and read its answer in code.
+
+Weak models are unreliable with JSON and tool calls, so the answers asked for are
+a code block, YES or NO, or `NAME: value` lines.
+"""
+
+import logging
+import os
+import re
+import textwrap
+from collections.abc import Callable
+from typing import Protocol, TypeVar
+
+import openai
+from google import genai
+from google.genai import types
+from langfuse import get_client
+from langfuse.openai import OpenAI  # the OpenAI client, with every call traced
+
+from kulp.config import PROVIDERS, Settings
+
+if not os.environ.get("LANGFUSE_PUBLIC_KEY"):  # tracing is optional; do not warn about it on every call
+    logging.getLogger("langfuse").setLevel(logging.CRITICAL)
+
+T = TypeVar("T")
+
+
+class LLMError(Exception):
+    """The provider gave no answer: rate limit, outage, bad key or unusable reply."""
+
+
+class LLM(Protocol):
+    def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str: ...
+
+
+class OpenAIStyleLLM:
+    """Groq and OpenRouter, which accept OpenAI's request format."""
+
+    def __init__(self, settings: Settings, client=None):
+        base_url, _ = PROVIDERS[settings.provider]
+        self.model = settings.model
+        # The client waits and retries by itself on rate limits and server errors.
+        self.client = client or OpenAI(api_key=settings.llm_api_key, base_url=base_url, max_retries=5)
+
+    def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str:
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        try:
+            # `name` labels the trace; the wrapper does not send it to the provider.
+            response = self.client.chat.completions.create(
+                name=name, model=self.model, messages=messages, temperature=temperature
+            )
+        except openai.OpenAIError as error:
+            raise LLMError(f"{type(error).__name__}: {error}") from error
+        choices = getattr(response, "choices", None)
+        if not choices:  # OpenRouter can answer "OK" with only an error inside
+            raise LLMError(f"No answer from the provider: {getattr(response, 'error', response)!s:.300}")
+        return choices[0].message.content or ""
+
+
+class GeminiLLM:
+    """Gemini, through Google's own library."""
+
+    def __init__(self, settings: Settings, client=None):
+        self.model = settings.model
+        self.client = client or genai.Client(
+            api_key=settings.llm_api_key,
+            http_options=types.HttpOptions(
+                timeout=600_000,  # milliseconds
+                retry_options=types.HttpRetryOptions(attempts=6),
+            ),
+        )
+
+    def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str:
+        # `temperature` is ignored: newer Gemini models do not accept it.
+        # Google's library is not traced automatically, so record the call here.
+        with get_client().start_as_current_observation(
+            as_type="generation", name=name, model=self.model, input=[system, user]
+        ) as trace:
+            try:
+                reply = self.client.interactions.create(
+                    model=self.model, system_instruction=system, input=user, store=False
+                )
+            except Exception as error:  # the library has no single base error
+                trace.update(level="ERROR", status_message=str(error))
+                raise LLMError(f"{type(error).__name__}: {error}") from error
+            text = reply.output_text or ""
+            counts = {
+                "input": getattr(reply.usage, "total_input_tokens", None),
+                "output": getattr(reply.usage, "total_output_tokens", None),
+            }
+            trace.update(output=text, usage_details={k: v for k, v in counts.items() if v is not None})
+        return text
+
+
+def make_llm(settings: Settings) -> LLM:
+    return GeminiLLM(settings) if settings.provider == "gemini" else OpenAIStyleLLM(settings)
+
+
+def _without_thinking(text: str) -> str:
+    """Drop a reasoning model's thoughts, including ones missing their opening or closing tag."""
+    text = re.sub(r"<think>.*?(</think>|\Z)", "", text.replace("\r\n", "\n"), flags=re.DOTALL)
+    return text.rpartition("</think>")[2]
+
+
+def parse_code(text: str) -> str | None:
+    """The last Python code block in the reply."""
+    blocks = re.findall(
+        r"^[ \t]*```[ \t]*([\w+-]*)[^\n]*\n(.*?)^[ \t]*```", _without_thinking(text), re.DOTALL | re.MULTILINE
+    )
+    # An unlabelled block is often output or a command, so a labelled one wins.
+    for wanted in (("python", "py", "python3"), ("",)):
+        found = [code for language, code in blocks if language.lower() in wanted]
+        if found:
+            return textwrap.dedent(found[-1])
+    return None
+
+
+def parse_yes_no(text: str) -> bool | None:
+    """True or False only when the reply starts with a plain yes or no."""
+    match = re.match(r"\W*(yes|no)\b[*_\"'` ]*(?=[.,!:;)\n]|$)", _without_thinking(text).strip(), re.IGNORECASE)
+    return None if match is None else match[1].lower() == "yes"
+
+
+def parse_fields(text: str, names: list[str]) -> dict[str, str] | None:
+    """`NAME: value` lines. All names must be there, each with a value."""
+    text = _without_thinking(text)
+    fields = {}
+    for name in names:
+        match = re.search(
+            rf"^[\W_]*{re.escape(name)}[ \t*_]*:(.*)$", text, re.IGNORECASE | re.MULTILINE
+        )
+        value = match[1].strip(" \t*") if match else ""
+        if not value:
+            return None
+        fields[name] = value
+    return fields
+
+
+def _format_hint(parse: Callable) -> str:
+    if parse is parse_yes_no:
+        return "Reply with only YES or NO."
+    if parse is parse_code:
+        return "Reply with one ```python code block and nothing else."
+    if getattr(parse, "func", None) is parse_fields:  # built as partial(parse_fields, names=[...])
+        lines = "\n".join(f"{name}: <value>" for name in parse.keywords["names"])
+        return f"Reply with exactly these lines and nothing else:\n{lines}"
+    return "Reply in exactly the format asked for."
+
+
+def ask(
+    llm: LLM,
+    system: str,
+    user: str,
+    name: str,
+    parse: Callable[[str], T | None],
+    temperature: float = 0.0,
+) -> T | None:
+    """Ask, and once more if the answer cannot be read. None means no usable answer."""
+    answer = parse(llm.complete(system, user, name, temperature))
+    if answer is None:
+        retry = f"{user}\n\nYour last reply could not be read. {_format_hint(parse)}"
+        answer = parse(llm.complete(system, retry, name, temperature))
+    return answer
