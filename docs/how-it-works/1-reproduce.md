@@ -18,7 +18,7 @@
 | 8 | Checking tests | yes |
 | 9 | The two steps: intake and reproduce | yes |
 | 10 | Graph and command line | yes |
-| 11 | First run with real models | no |
+| 11 | First run with real models ([results](../../evals/phase1.md)) | run, without traces |
 
 ## Project setup
 
@@ -268,7 +268,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 326 tests
+uv run pytest -q           # 329 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
@@ -278,6 +278,12 @@ uv run --env-file .env python -c "from kulp.config import Settings; from kulp.se
 ```
 
 ## Problems we hit
+
+**The model never saw the reporter's code.** Once intake had written its one-line summaries, the issue body was left out of later questions. A weak model then guessed how to call the code and wrote a test that failed for its own reasons. The body is now included. See [the results](../../evals/phase1.md).
+
+**A failed vote threw away a good test.** If the provider failed while judging a later test, the run stopped and lost the tests already accepted.
+
+**The model judge says yes to almost anything.** In the real runs it approved 118 of 119 votes, including wrong tests. Do not count on it; running the test is what filters.
 
 **A repeated test lost its rejection reason.** When the model sent the same test twice, the only feedback became "already tried", so the next question had nothing to learn from, and the final message did not say why it failed. The reason is now kept with each test.
 
