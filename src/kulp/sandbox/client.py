@@ -25,6 +25,7 @@ def server_process(workdir: Path) -> StdioServerParameters:
     """
     env = {name: os.environ[name] for name in DOCKER_VARS if name in os.environ}
     env["KULP_WORKDIR"] = str(workdir)
+    env["GIT_TERMINAL_PROMPT"] = "0"  # fail, rather than wait for a password nobody will type
     return StdioServerParameters(command=sys.executable, args=["-m", "kulp.sandbox.server"], env=env)
 
 

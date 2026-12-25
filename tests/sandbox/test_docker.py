@@ -2,6 +2,7 @@ import subprocess
 
 import pytest
 
+from kulp.sandbox import docker
 from kulp.sandbox.docker import checkout, install, parse_junit, run_test
 
 SUITE = "<testsuites><testsuite>{}</testsuite></testsuites>"
@@ -98,7 +99,7 @@ def test_run_test_is_locked_down(tmp_path):
 def test_run_test_without_code_runs_the_suite(tmp_path):
     docker = FakeDocker()
     assert run_test("w1", ".", None, tmp_path, run=docker).outcome == "passed"
-    assert docker.calls[0][1]["input"] is None
+    assert docker.calls[0][1]["stdin"] == subprocess.DEVNULL
 
 
 @pytest.mark.parametrize(
@@ -234,3 +235,37 @@ def test_checkout_unknown_commit_fails(tmp_path, repo):
 def test_checkout_refuses_option_like_values(tmp_path, url, commit):
     with pytest.raises(ValueError):
         checkout(url, commit, tmp_path)
+
+
+@pytest.mark.parametrize("message", ["Failed: DID NOT RAISE ValueError", "Failed: it did not stop"])
+def test_pytest_saying_the_behaviour_was_missing_counts_as_an_assertion(message):
+    assert parse_junit(failure(message)).exception_type == "AssertionError"
+
+
+@pytest.mark.parametrize("data, keywords", [(None, {"stdin": subprocess.DEVNULL}), (b"x", {"input": b"x"})])
+def test_a_command_never_reads_the_servers_own_input(data, keywords):
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    docker._call(run, ["x"], input=data)
+    assert {k: v for k, v in seen.items() if k in ("stdin", "input")} == keywords
+
+
+@pytest.mark.parametrize("table", ["dependency-groups = 123\n", "dependency-groups = 'test'\n"])
+def test_a_strange_pyproject_does_not_crash_the_install_script(tmp_path, table):
+    (tmp_path / "pyproject.toml").write_text(table, encoding="utf-8")
+    assert "--group" not in docker._install_script(tmp_path)
+
+
+def test_a_pyproject_linking_outside_the_checkout_is_not_read(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (tmp_path / "outside.toml").write_text("[dependency-groups]\ntest = []\n", encoding="utf-8")
+    try:
+        (repo / "pyproject.toml").symlink_to(tmp_path / "outside.toml")
+    except OSError:
+        pytest.skip("this machine does not allow links")
+    assert "--group" not in docker._install_script(repo)

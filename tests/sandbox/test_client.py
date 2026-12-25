@@ -85,3 +85,7 @@ def test_works_as_a_separate_process(tmp_path):
         assert (tmp_path / "work" / "ws" / workspace.id / ".git").is_dir()
         with pytest.raises(SandboxError, match="workspace"):
             sb.install("never-checked-out")
+
+
+def test_git_in_the_server_never_waits_for_a_password(tmp_path):
+    assert server_process(tmp_path).env["GIT_TERMINAL_PROMPT"] == "0"

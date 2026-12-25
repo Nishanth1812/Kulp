@@ -22,6 +22,7 @@ LIMITS = [
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 ]  # fmt: skip
 INSTALL_TIMEOUT_S = 900
+MAX_PYPROJECT_BYTES = 1_000_000
 TEST_GROUPS = ("test", "tests", "testing", "dev")
 GIT_SETTINGS = ["-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.logAllRefUpdates=false"]
 
@@ -37,7 +38,9 @@ cat /tmp/report.xml 2>/dev/null
 
 
 def _call(run: Callable, argv: list[str], timeout: int | None = None, input: bytes | None = None):
-    done = run(argv, capture_output=True, timeout=timeout, input=input)
+    # Never our own input: inside the server that is the pipe the client talks through.
+    feed = {"stdin": subprocess.DEVNULL} if input is None else {"input": input}
+    done = run(argv, capture_output=True, timeout=timeout, **feed)
     return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
 
 
@@ -74,13 +77,19 @@ def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subproce
 
 
 def _install_script(path: Path) -> str:
+    file = path / "pyproject.toml"
+    project = {}
     try:
-        project = tomllib.loads((path / "pyproject.toml").read_text(encoding="utf-8"))
+        # The repository is a stranger's: do not follow a link out of it, or read something huge.
+        if file.resolve().is_relative_to(path.resolve()) and file.stat().st_size <= MAX_PYPROJECT_BYTES:
+            project = tomllib.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError):  # no pyproject, or one we cannot read: uv will say what is wrong
-        project = {}
+        pass
+    declared = project.get("dependency-groups")
+    declared = declared if isinstance(declared, dict) else {}
     # Extras are covered by the brackets below; dependency groups have to be asked for by name.
     groups = "".join(
-        f" --group /src/pyproject.toml:{name}" for name in TEST_GROUPS if name in project.get("dependency-groups", {})
+        f" --group /src/pyproject.toml:{name}" for name in TEST_GROUPS if name in declared
     )
     pip = "uv pip install --python /env/bin/python"
     return f"""set -e
@@ -153,6 +162,8 @@ def run_test(
 
 
 def _exception_type(message: str, trace: str) -> str | None:
+    if message.startswith("Failed:"):  # pytest.raises that saw nothing, or pytest.fail
+        return "AssertionError"
     named = re.match(r"(?:\w+\.)*([A-Z]\w*)(?::|\n|$)", message)
     if named:
         return named[1]
