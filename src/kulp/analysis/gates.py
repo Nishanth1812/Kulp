@@ -88,7 +88,7 @@ def static_check(code: str, packages: set[str]) -> str | None:
         return "there is no test function (its name must start with test_)"
     if any(_fails_on_purpose(test) for test in tests):
         return "the test fails on purpose; it must fail only because the project misbehaves"
-    if not any(_uses_project(test, tree, packages) for test in tests):
+    if not all(_uses_project(test, tree, packages) for test in tests):
         return f"the test never uses the project ({', '.join(sorted(packages))})"
     return None
 
@@ -107,16 +107,19 @@ def mechanical_verdict(report: BugReport, run: RunResult) -> tuple[str, str]:
     if run.outcome != "failed":
         return "reject", f"the test could not run ({run.outcome}): {run.exception_type or ''} {run.message[:300]}"
     got, reported = run.exception_type, report.exception_type
+    same_words = False
+    if reported and got and report.error_message:
+        said = _normalized(report.error_message)
+        seen = _normalized(run.message.removeprefix(f"{got}:"))
+        shorter, longer = sorted((said, seen), key=len)
+        same_words = len(shorter) >= 10 and shorter in longer
+    # Python raises the more exact ModuleNotFoundError where an issue may say ImportError.
+    if same_words and (got == reported or (got, reported) == ("ModuleNotFoundError", "ImportError")):
+        return "accept", f"it raised {got} with the reported message"
     if got in TEST_MISTAKES and got != reported:
         return "reject", f"the test itself is broken: {run.message[:300] or got}"
     if reported and got and got not in (reported, "AssertionError"):
         return "reject", f"the test raised {got}, but the issue reports {reported}"
-    if reported and got == reported and report.error_message:
-        said = _normalized(report.error_message)
-        seen = _normalized(run.message.removeprefix(f"{got}:"))
-        shorter, longer = sorted((said, seen), key=len)
-        if len(shorter) >= 10 and shorter in longer:
-            return "accept", f"it raised {got} with the reported message"
     return "unsure", f"the test failed with {got or 'an unknown error'}: {run.message[:300]}"
 
 
@@ -148,4 +151,4 @@ def judge_failure(
         # A temperature above zero, or three votes would be one answer three times.
         if ask(llm, system, question, "judge", parse_yes_no, temperature=0.7) is not True:
             return False, f"{reason}. It does not look like the problem in the issue"
-    return True, f"{reason}. The model agreed three times that this is the reported problem"
+    return True, f"{reason}. Only the model judged this to be the reported problem, so read the test"

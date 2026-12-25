@@ -142,3 +142,28 @@ def test_the_judge_sees_the_reporters_own_code_as_well_as_the_summary():
     run = RunResult(outcome="failed", exception_type="AssertionError", message="assert 1 == 2")
     judge_failure(report, "def test_a(): ...", run, llm)
     assert "AllowedKeys()" in llm.prompts[0] and "Expected: nothing" in llm.prompts[0]
+
+
+def test_every_test_in_the_file_has_to_use_the_project():
+    code = "import pkg\ndef test_ok():\n    pkg.f()\ndef test_fake():\n    assert 1 == 2"
+    assert "never uses the project" in static_check(code, {"pkg"})
+
+
+@pytest.mark.parametrize(
+    "message, verdict",
+    [
+        ("ModuleNotFoundError: No module named 'pkg.sub'", "accept"),
+        ("ModuleNotFoundError: No module named 'made_up'", "reject"),
+    ],
+)
+def test_a_reported_import_error_also_matches_the_more_exact_error_python_raises(message, verdict):
+    report = bug_report(exception_type="ImportError", error_message="No module named 'pkg.sub'")
+    run = RunResult(outcome="failed", exception_type="ModuleNotFoundError", message=message)
+    assert mechanical_verdict(report, run)[0] == verdict
+
+
+def test_a_vote_is_reported_as_weaker_than_a_match():
+    report = bug_report()
+    run = RunResult(outcome="failed", exception_type="AssertionError", message="assert 1 == 2")
+    ok, why = judge_failure(report, "def test_a(): ...", run, FakeLLM(["YES"] * 3))
+    assert ok and "read the test" in why
