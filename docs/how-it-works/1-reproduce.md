@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface, fact extraction, context building, test checks and the two steps that join them (Tasks 1–9 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface, fact extraction, context building, test checks, the two steps that use them, and the command that runs it all (Tasks 1–10 of 11).
 
 ## The pieces of Phase 1
 
@@ -17,14 +17,15 @@
 | 7 | Building context | yes |
 | 8 | Checking tests | yes |
 | 9 | The two steps: intake and reproduce | yes |
-| 10–11 | Graph, command line, first real run | no |
+| 10 | Graph and command line | yes |
+| 11 | First run with real models | no |
 
 ## Project setup
 
 [pyproject.toml](../../pyproject.toml) describes the project to `uv`, the tool that manages Python and libraries.
 
 - `dependencies` is what the web page needs. The `agent` group adds everything else.
-- `[project.scripts]` creates the `kulp` command. It points at `kulp.cli`, which arrives in Task 10, so the command does not work yet.
+- `[project.scripts]` creates the `kulp` command. It points at `main` in [cli.py](../../src/kulp/cli.py).
 - `uv.lock` records exact versions, so another machine installs the same ones.
 - The code sits in `src/kulp/`. Python cannot import it just because you are in the project folder; `uv sync` installs it into `.venv`.
 
@@ -233,6 +234,26 @@ ask the model for a test (up to 8 times), check each, keep up to 3
 
 **What a real run showed.** On more-itertools issue 1411 the reporter's snippet became the test and no model wrote anything. The issue makes two complaints: wrong lengths are silently accepted, and an empty input crashes with `IndexError`. The test only proves the crash, so a fix for the crash alone would turn it green. A test that runs is not the same as a test that covers the whole report.
 
+## The graph and the command
+
+**Graph** ([graph.py](../../src/kulp/graph.py)). LangGraph is given the two steps and the order: `intake`, then `reproduce`. Each step returns only the fields it filled in, and LangGraph merges them into the run state. Two plain function calls would do this today. The graph is there because a later phase has to stop, save the run, wait for a person's approval and carry on, which LangGraph does for us (that is what `checkpointer` is for).
+
+`run` gives the run an id, records it in Langfuse under that id, and always sends the trace, even when a step raises. The traced function takes no arguments, because Langfuse records arguments and `deps` holds the API keys.
+
+**Command** ([cli.py](../../src/kulp/cli.py)). `kulp run <issue-url> [--ref SHA]`:
+
+1. Check the address, then read the settings, so a typing mistake fails at once.
+2. Start the sandbox server and the model client, and run the graph.
+3. Print the result and set the exit code: 0 reproduced, 2 not reproduced, 1 error.
+
+Three details:
+
+- A wrong option also exits 1. `argparse` would exit 2, which here means "not reproduced".
+- Output is forced to UTF-8. A redirected Windows console cannot print some characters and would crash at the very end of a run.
+- Control characters are removed before printing, so text from an issue or a model cannot drive your terminal.
+
+`--ref` exists because `HEAD` often already has the fix. To reproduce a closed issue, pass a commit from before it was fixed.
+
 ## Worked example
 
 ```
@@ -247,7 +268,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 305 tests
+uv run pytest -q           # 326 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
@@ -257,6 +278,8 @@ uv run --env-file .env python -c "from kulp.config import Settings; from kulp.se
 ```
 
 ## Problems we hit
+
+**A repeated test lost its rejection reason.** When the model sent the same test twice, the only feedback became "already tried", so the next question had nothing to learn from, and the final message did not say why it failed. The reason is now kept with each test.
 
 **Renamed repositories lost the token.** GitHub redirects an old address such as `tiangolo/fastapi`, and the second request went out without the token, to stop it leaking to another site. Anonymous requests get only 60 an hour, and a renamed private repository would look missing. The fix keeps the token only when the redirect stays on `https://api.github.com/`.
 

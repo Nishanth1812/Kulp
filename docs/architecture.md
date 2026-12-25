@@ -43,7 +43,7 @@ Each step receives one `RunState` (in [models.py](../src/kulp/models.py)) and re
 | `src/kulp/sandbox/` | Running code in Docker, served over MCP | yes |
 | `src/kulp/analysis/` | Decisions made in code: extracting facts, checking tests, bisecting | extracting facts, building context, checking tests |
 | `src/kulp/nodes/` | One file per graph step | intake, reproduce |
-| `src/kulp/graph.py`, `cli.py` | The wiring and the command line | no |
+| `src/kulp/graph.py`, `cli.py` | The wiring and the command line | yes |
 | `src/kulp/web/` | The approval page | no |
 | `tests/` | Mirrors `src/kulp/` | yes |
 | `.github/workflows/ci.yml` | Runs the tests on pushes to `dev` | yes |

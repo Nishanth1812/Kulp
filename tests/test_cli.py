@@ -1,0 +1,103 @@
+import io
+import sys
+from contextlib import nullcontext
+
+import pytest
+
+from kulp import cli
+from kulp.models import ReproTest, RunState
+from kulp.sandbox.client import SandboxError
+
+URL = "https://github.com/o/r/issues/7"
+
+
+@pytest.fixture(autouse=True)
+def ready(monkeypatch):
+    """Settings in place, and no sandbox server or run behind the command."""
+    for name in ("KULP_WORKDIR", "KULP_CONTEXT_CHARS", "KULP_ATTEMPTS", "GITHUB_TOKEN", "DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("KULP_PROVIDER", "groq")
+    monkeypatch.setenv("KULP_MODEL", "m")
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    monkeypatch.setattr(cli, "Sandbox", lambda target: nullcontext("sandbox"))
+
+
+def answers(monkeypatch, **fields):
+    calls = []
+
+    def run(url, deps, ref=None):
+        calls.append((url, deps, ref))
+        return RunState(run_id="r", issue_url=url, **fields)
+
+    monkeypatch.setattr(cli, "run", run)
+    return calls
+
+
+def test_reproduced_prints_the_test_and_exits_0(monkeypatch, capsys):
+    test = ReproTest(path="tests/test_kulp_7.py", code="def test_kulp_issue():\n    boom()\n")
+    calls = answers(monkeypatch, status="reproduced", reason="it raised ValueError", head_sha="abc123", test=test)
+    assert cli.main(["run", URL, "--ref", "0ddba11"]) == 0
+    out = capsys.readouterr().out
+    assert "Reproduced: it raised ValueError" in out and "Commit: abc123" in out
+    assert "tests/test_kulp_7.py" in out and "    boom()" in out
+    url, deps, ref = calls[0]
+    assert (url, deps.sandbox, ref) == (URL, "sandbox", "0ddba11")
+
+
+def test_cli_exit_code_and_message_when_not_reproduced(monkeypatch, capsys):
+    answers(monkeypatch, status="not_reproduced", reason="test passed")
+    assert cli.main(["run", URL]) == 2
+    assert "Could not reproduce: test passed" in capsys.readouterr().out
+
+
+def test_a_failed_run_exits_1(monkeypatch, capsys):
+    answers(monkeypatch, status="failed", reason="could not install the project")
+    assert cli.main(["run", URL]) == 1
+    assert "could not install the project" in capsys.readouterr().err
+
+
+def test_cli_bad_url(monkeypatch, capsys):
+    monkeypatch.delenv("KULP_PROVIDER")  # the address is checked before anything else is needed
+    assert cli.main(["run", "nope"]) == 1
+    assert "issue URL" in capsys.readouterr().err
+
+
+def test_a_missing_setting_is_named(monkeypatch, capsys):
+    monkeypatch.delenv("KULP_MODEL")
+    assert cli.main(["run", URL]) == 1
+    assert "KULP_MODEL is not set" in capsys.readouterr().err
+
+
+def test_an_error_during_the_run_is_one_line_not_a_traceback(monkeypatch, capsys):
+    def run(*args, **kwargs):
+        raise SandboxError("Docker is not running")
+
+    monkeypatch.setattr(cli, "run", run)
+    assert cli.main(["run", URL]) == 1
+    assert capsys.readouterr().err == "Error: SandboxError: Docker is not running\n"
+
+
+@pytest.mark.parametrize("argv", [[], ["run"], ["run", URL, "--nope"], ["fix", URL]])
+def test_wrong_usage_exits_1_because_2_means_not_reproduced(argv, capsys):
+    assert cli.main(argv) == 1
+    assert "usage:" in capsys.readouterr().err
+
+
+def test_help_exits_0(capsys):
+    assert cli.main(["run", "--help"]) == 0
+    assert "--ref" in capsys.readouterr().out
+
+
+def test_prints_any_character_on_a_windows_pipe(monkeypatch):
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    answers(monkeypatch, status="not_reproduced", reason="got → 🙂")
+    assert cli.main(["run", URL]) == 2
+    sys.stdout.flush()
+    assert "got → 🙂" in raw.getvalue().decode("utf-8")
+
+
+def test_control_characters_from_an_issue_never_reach_the_terminal(monkeypatch, capsys):
+    answers(monkeypatch, status="not_reproduced", reason="a\x1b]0;owned\x07\x9bb\r\n\tc")
+    cli.main(["run", URL])
+    assert capsys.readouterr().out == "Could not reproduce: a]0;ownedb\n\tc\n"
