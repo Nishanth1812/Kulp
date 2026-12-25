@@ -268,7 +268,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 329 tests
+uv run pytest -q           # 334 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
@@ -278,6 +278,8 @@ uv run --env-file .env python -c "from kulp.config import Settings; from kulp.se
 ```
 
 ## Problems we hit
+
+**Blank tracing keys still sent traces.** `.env.example` leaves the Langfuse keys empty, and Langfuse counts an empty key as set. It sent every prompt and got back `401 Unauthorized`. Tracing is now switched off unless both keys have a value.
 
 **The model never saw the reporter's code.** Once intake had written its one-line summaries, the issue body was left out of later questions. A weak model then guessed how to call the code and wrote a test that failed for its own reasons. The body is now included. See [the results](../../evals/phase1.md).
 

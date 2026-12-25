@@ -7,7 +7,7 @@ a code block, YES or NO, or `NAME: value` lines.
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from typing import Protocol, TypeVar
 
 import openai
@@ -19,8 +19,17 @@ from langfuse.openai import OpenAI  # the OpenAI client, with every call traced
 from kulp.analysis.extract import fenced_blocks
 from kulp.config import PROVIDERS, Settings
 
-if not os.environ.get("LANGFUSE_PUBLIC_KEY"):  # tracing is optional; do not warn about it on every call
-    logging.getLogger("langfuse").setLevel(logging.CRITICAL)
+def configure_tracing(env: MutableMapping[str, str] = os.environ) -> None:
+    """Tracing is optional: without both keys it is switched off and nothing is sent.
+
+    Langfuse counts a blank key, as in a copied .env.example, as set, and would send every prompt.
+    """
+    if not (env.get("LANGFUSE_PUBLIC_KEY") and env.get("LANGFUSE_SECRET_KEY")):
+        env["LANGFUSE_TRACING_ENABLED"] = "false"
+        logging.getLogger("langfuse").setLevel(logging.CRITICAL)  # no warning on every call
+
+
+configure_tracing()
 
 T = TypeVar("T")
 

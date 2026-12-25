@@ -13,6 +13,7 @@ from kulp.services.llm import (
     LLMError,
     OpenAIStyleLLM,
     ask,
+    configure_tracing,
     make_llm,
     parse_code,
     parse_fields,
@@ -219,3 +220,23 @@ def test_ask_names_the_format_when_it_retries(parse, replies, hint):
     assert ask(fake, "s", "question", "n", parse) is not None
     assert fake.prompts[0] == "question"
     assert fake.prompts[1].startswith("question\n") and hint in fake.prompts[1]
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"LANGFUSE_PUBLIC_KEY": "", "LANGFUSE_SECRET_KEY": ""},  # a copied .env.example
+        {"LANGFUSE_PUBLIC_KEY": "pk"},
+        {"LANGFUSE_SECRET_KEY": "sk"},
+    ],
+)
+def test_nothing_is_traced_without_both_keys(env):
+    configure_tracing(env)
+    assert env["LANGFUSE_TRACING_ENABLED"] == "false"
+
+
+def test_tracing_is_left_on_with_both_keys():
+    env = {"LANGFUSE_PUBLIC_KEY": "pk", "LANGFUSE_SECRET_KEY": "sk"}
+    configure_tracing(env)
+    assert "LANGFUSE_TRACING_ENABLED" not in env
