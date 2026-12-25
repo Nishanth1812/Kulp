@@ -5,14 +5,14 @@
 | Branch | Holds | Changes when |
 |---|---|---|
 | `main` | Finished phases | A phase passes its "Done when" checks and the merge is approved |
-| `dev` | Finished tasks | A task is complete and the push is approved |
+| `dev` | Finished phases, pushed for CI before merging | A phase is complete and the push is approved |
 
 ## The cycle
 
 1. Commit locally on `dev` after every meaningful change.
-2. When a task is complete and its tests pass, ask to push `dev`.
-3. CI runs the tests on the push. A failing run is fixed before the next task.
-4. When a phase is complete, ask to merge `dev` into `main`.
+2. When a task is complete, its tests must pass on this machine; the commit stays local.
+3. When a phase is complete, ask to push `dev`. CI runs on the push, and a failing run is fixed first.
+4. Then ask to merge `dev` into `main`.
 
 **Nothing is pushed to `dev` or merged into `main` without the owner's explicit approval.** Approval covers that one push or merge, not later ones.
 

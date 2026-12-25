@@ -103,7 +103,7 @@ Rules:
 - Python 3.12+, pytest only. Tests use no network, LLM, database or Docker daemon; those are manual checks listed in the tasks.
 - Tests go in `tests/`, mirroring `src/kulp/` (shared fakes and repo builders in `tests/fixtures/`), named `test_<name>.py`, each covering success, failure and edge cases.
 - Commit locally on `dev` for every meaningful change; plain sentences, no prefixes, no mention of tools.
-- Push `dev` only when a task is complete, and merge to `main` only when a phase is complete. Ask for explicit approval before each push or merge (`docs/workflow.md`).
-- CI (`.github/workflows/ci.yml`) runs the tests on every push to `dev`; a failing run is fixed before the next task.
+- Push `dev` and merge to `main` only when a phase is complete. Ask for explicit approval before each push or merge (`docs/workflow.md`).
+- CI (`.github/workflows/ci.yml`) runs the tests on every push to `dev`; a failing run is fixed before the merge.
 - Issue text, repo code and model output are untrusted. They run only inside sandbox containers, which get no secrets.
 - New environment variables are added to `.env.example`. Run locally with `uv run --env-file .env ...`.
