@@ -3,7 +3,7 @@
 import subprocess
 from pathlib import Path
 
-from kulp.models import BugReport
+from kulp.models import BugReport, InstallResult, RunResult, Workspace
 
 
 class FakeLLM:
@@ -48,3 +48,24 @@ def make_repo(root: Path, commits: list[dict[str, str]]) -> tuple[Path, list[str
 def bug_report(**fields) -> BugReport:
     empty = {"repo": "a/b", "issue_number": 1, "title": "t", "body": "", "summary": "", "expected": "", "actual": ""}
     return BugReport(**{**empty, **fields})
+
+
+class FakeSandbox:
+    """Hands back the given run results in order; the last one repeats."""
+
+    def __init__(self, runs: list[RunResult] = (), workspace_path: str = "ws/w1", installs: bool = True):
+        self.runs, self.workspace_path, self.installs = list(runs), workspace_path, installs
+        self.run_count, self.codes, self.paths, self.checkouts = 0, [], [], []
+
+    def checkout(self, repo_url: str, commit: str) -> Workspace:
+        self.checkouts.append((repo_url, commit))
+        return Workspace(id="w1", path=self.workspace_path, commit="abc123")
+
+    def install(self, workspace_id: str) -> InstallResult:
+        return InstallResult(ok=self.installs, log_tail="" if self.installs else "no matching distribution")
+
+    def run_test(self, workspace_id: str, path: str, code: str | None = None, timeout_s: int = 300) -> RunResult:
+        self.run_count += 1
+        self.codes.append(code)
+        self.paths.append((workspace_id, path))
+        return self.runs.pop(0) if len(self.runs) > 1 else self.runs[0]

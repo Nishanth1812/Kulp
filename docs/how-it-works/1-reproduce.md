@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface, fact extraction, context building and test checks (Tasks 1–8 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface, fact extraction, context building, test checks and the two steps that join them (Tasks 1–9 of 11).
 
 ## The pieces of Phase 1
 
@@ -16,7 +16,8 @@
 | 6 | Extracting facts from the issue | yes |
 | 7 | Building context | yes |
 | 8 | Checking tests | yes |
-| 9–11 | Graph steps, command line, first real run | no |
+| 9 | The two steps: intake and reproduce | yes |
+| 10–11 | Graph, command line, first real run | no |
 
 ## Project setup
 
@@ -196,6 +197,42 @@ Messages are compared without file paths and object addresses, which differ betw
 
 Checked against real code: of 697 tests in `click` and `requests`, `static_check` rejected 4, none of which runs the project inside the test (two run it in a separate Python process, which this check cannot see). For 11 kinds of error, the text a user would paste and what pytest reports matched in 9 and went to the model in 2.
 
+## The two steps
+
+A step is a function: it reads the run state and returns the fields it filled in. Everything it needs from outside (model, sandbox, settings, issue reader) comes in one object, `Deps` ([deps.py](../../src/kulp/deps.py)), so tests pass fakes.
+
+**Intake** ([intake.py](../../src/kulp/nodes/intake.py))
+
+1. Read the issue from GitHub.
+2. Code pulls out the error type, error message and the version that worked. The reporter's own text is read before the comments.
+3. The model writes three short lines: summary, expected, actual. It is asked for the version only if code found none, and that answer is kept only if the issue really contains it.
+4. Check out the project.
+
+If the model's reply is unreadable, the title is used as the summary and the run carries on.
+
+**Reproduce** ([reproduce.py](../../src/kulp/nodes/reproduce.py))
+
+```
+install the project ──fails──> "failed"
+        │
+run the reporter's own snippets as tests
+        │
+one failed with the reported message? ──yes──> done, no test asked from the model
+        │ no
+ask the model for a test (up to 8 times), check each, keep up to 3
+        │
+    none kept? "not_reproduced"     otherwise "reproduced"
+```
+
+- Every candidate, the reporter's or the model's, goes through the same checks: code check, run in the sandbox, verdict.
+- A rejected test's reason goes into the next question, so the model does not repeat the mistake.
+- The first question is asked at temperature 0 (the most likely answer), later ones at 0.7 (different answers).
+- A test already tried is not run again.
+- The model gets a skeleton with the imports already written, then the relevant code, all within `KULP_CONTEXT_CHARS`.
+- If the model service fails after a test was accepted, the accepted test is kept.
+
+**What a real run showed.** On more-itertools issue 1411 the reporter's snippet became the test and no model wrote anything. The issue makes two complaints: wrong lengths are silently accepted, and an empty input crashes with `IndexError`. The test only proves the crash, so a fix for the crash alone would turn it green. A test that runs is not the same as a test that covers the whole report.
+
 ## Worked example
 
 ```
@@ -210,7 +247,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 274 tests
+uv run pytest -q           # 305 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:

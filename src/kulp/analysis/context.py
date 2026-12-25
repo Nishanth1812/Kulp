@@ -209,7 +209,7 @@ def _import_lines(index: _Index, names: list[str]) -> list[str]:
     return lines
 
 
-def _names_in(report: BugReport) -> list[str]:
+def names_in(report: BugReport) -> list[str]:
     """Names the issue mentions as code, in order; plain title words if there are none."""
     text = "\n".join([report.title, report.body])
     found = [name for pattern in CODE_LIKE for name in re.findall(pattern, text)]
@@ -249,7 +249,7 @@ def _style_example(index: _Index, names: list[str]) -> str | None:
 
 def gather_context(repo_dir: str, report: BugReport, limit: int) -> str:
     """Up to `limit` characters: imports, the traceback's code, the named code, one test."""
-    names = _names_in(report)
+    names = names_in(report)
     last_parts = [name.rsplit(".", 1)[-1] for name in names]
     traceback = FRAME.findall(report.body)
     index = _Index(repo_dir, [*last_parts, *(function for _, _, function in traceback)])
