@@ -2,7 +2,7 @@
 
 **Goal:** turn one GitHub issue into a test that fails for the reported reason, or say it cannot.
 
-**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface and fact extraction (Tasks 1–6 of 11).
+**Built so far:** the foundations and the issue reader and the Docker sandbox with its MCP server, the model interface, fact extraction and context building (Tasks 1–7 of 11).
 
 ## The pieces of Phase 1
 
@@ -14,7 +14,8 @@
 | 4 | The sandbox as an MCP server | yes |
 | 5 | Talking to the model | yes |
 | 6 | Extracting facts from the issue | yes |
-| 7–8 | Building context, checking tests | no |
+| 7 | Building context | yes |
+| 8 | Checking tests | no |
 | 9–11 | Graph steps, command line, first real run | no |
 
 ## Project setup
@@ -159,6 +160,21 @@ When unsure these return nothing. A missed fact costs a model call later; a wron
 
 Run over the 121 real issues (115 are issues): an error type in 16, runnable code in 32, and a version in only 1. That one was a version of a library the project depends on (`urllib3`), not of the project, so later steps must treat it as a hint and check it.
 
+## Choosing what to show the model
+
+A project can be millions of characters; a small model reads a few thousand well. [analysis/context.py](../../src/kulp/analysis/context.py) picks the pieces, in this order, until the limit is reached:
+
+1. **Working import lines** for the names the issue mentions, so the model does not guess module paths.
+2. **Code the traceback points at**, deepest frame first.
+3. **Code the issue names**: in backticks, followed by `(`, in `snake_case` or `CamelCase`, or quoted in a Python error message.
+4. **One short existing test**, as an example of the project's style.
+
+A long class is shown as its method signatures, a long function is cut, and no single piece may take more than a third of the space. `@overload` stubs are skipped, because the real body is elsewhere. It returns nothing when the issue names nothing it can find, which is normal for feature requests.
+
+**Speed.** Parsing every file of `sympy` took over a minute. Reading text is cheap, so a file is parsed only if it defines a wanted name. That is 4 to 8 seconds on `sympy` and under a second on `click`.
+
+**Safety.** The repository is a stranger's and is read on your machine, so a link that points outside the checkout is never followed. Otherwise a repository could have your files sent to the model.
+
 ## Worked example
 
 ```
@@ -173,7 +189,7 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 206 tests
+uv run pytest -q           # 228 tests
 ```
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
