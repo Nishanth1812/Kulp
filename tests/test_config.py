@@ -78,3 +78,13 @@ def test_bad_number_is_rejected(value):
 def test_secrets_are_not_printed():
     env = MINIMAL | {"GROQ_API_KEY": "secret-key", "GITHUB_TOKEN": "secret-gh", "DATABASE_URL": "secret-db"}
     assert "secret" not in repr(Settings.from_env(env))
+
+
+@pytest.mark.parametrize("value, ok", [("999", False), ("100", False), ("1000", True)])
+def test_a_context_too_small_to_hold_a_question_is_refused(value, ok):
+    env = {**MINIMAL, "KULP_CONTEXT_CHARS": value}
+    if ok:
+        assert Settings.from_env(env).context_chars == 1000
+    else:
+        with pytest.raises(ValueError, match="context_chars"):
+            Settings.from_env(env)

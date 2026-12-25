@@ -32,7 +32,7 @@ class Settings(BaseModel):
     llm_api_key: str = Field(repr=False)  # repr=False keeps secrets out of logs and tracebacks
     workdir: Path = Path.home() / ".cache" / "kulp"
     repeats: int = 3  # test runs per commit when bisecting
-    context_chars: int = Field(12_000, ge=1)  # largest prompt sent to the model
+    context_chars: int = Field(12_000, ge=1000)  # largest prompt sent to the model
     attempts: int = Field(8, ge=1)  # model samples per step
     github_token: str | None = Field(None, repr=False)
     database_url: str | None = Field(None, repr=False)

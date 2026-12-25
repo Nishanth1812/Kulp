@@ -2,7 +2,7 @@
 
 Kulp takes a GitHub issue, writes a test that fails for the reported reason, finds the commit that broke it, proposes a fix, and posts to GitHub only after a maintainer approves.
 
-**Built so far:** Phase 1, Task 1 (project setup, settings, data models). Nothing talks to GitHub, a model or Docker yet.
+**Built so far:** Phase 1. `kulp run <issue-url>` turns an issue into a failing test ([how it works](how-it-works/1-reproduce.md)).
 
 ## Read in this order
 
