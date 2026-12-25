@@ -169,3 +169,40 @@ def test_nothing_is_reported_when_the_last_line_is_not_there(text):
 
 def test_bold_marks_are_not_part_of_the_message():
     assert traceback_error("**\nAttributeError: no attribute 'encode'**") == ("AttributeError", "no attribute 'encode'")
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        # A traceback inside a list item: every line of it is indented.
+        (
+            "1. Run it:\n\n   ```\n   Traceback (most recent call last):\n     File \"a.py\", line 1\n"
+            "       parse('x')\n   ValueError: bad date\n   ```\n\nExpected: a date\n",
+            ("ValueError", "bad date"),
+        ),
+        # A cut-off traceback: the prose after the gap is not the exception.
+        ('Traceback (most recent call last):\n  File "a.py", line 1\n\nExpected: a date\n', (None, None)),
+        (
+            'Traceback (most recent call last):\n  File "a.py", line 1\n\nExpected: a date\nTypeError: no\n',
+            ("TypeError", "no"),
+        ),
+    ],
+)
+def test_prose_near_a_traceback_is_not_read_as_the_error(text, want):
+    assert traceback_error(text) == want
+
+
+def test_a_pytest_test_written_by_the_reporter_is_actually_run():
+    test = wrap_snippet("import pkg\n\ndef test_bug():\n    pkg.parse('x')\n", "test_kulp_1.py")
+    ran = []
+    namespace = {}
+    exec(test.code.replace("import pkg", "pkg = fake"), {"fake": type("P", (), {"parse": ran.append})}, namespace)
+    namespace["test_kulp_issue"]()
+    assert ran == ["x"]
+
+
+def test_a_reporters_test_that_needs_fixtures_is_not_called():
+    test = wrap_snippet("def test_bug(tmp_path):\n    raise AssertionError\n", "test_kulp_1.py")
+    namespace = {}
+    exec(test.code, {}, namespace)
+    namespace["test_kulp_issue"]()

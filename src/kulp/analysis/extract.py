@@ -63,10 +63,16 @@ def code_blocks(text: str) -> list[str]:
     return found
 
 
-def _last_line_of(traceback: str) -> re.Match | None:
-    """The exception line: the first one after the header that is not an indented frame."""
+def _last_line_of(traceback: str, indent: str) -> re.Match | None:
+    """The exception line: the first one after the header that is not an indented frame.
+
+    `indent` is the header's own, for a traceback pasted inside a list item.
+    """
     for line in traceback.split("\n")[1:]:
-        if line and not line[0].isspace():
+        line = line.removeprefix(indent)
+        if not line.strip():  # the frames ran out before an exception line: the paste was cut
+            return None
+        if not line[0].isspace():
             return TRACEBACK_END.fullmatch(line)
     return None
 
@@ -74,9 +80,12 @@ def _last_line_of(traceback: str) -> re.Match | None:
 def traceback_error(text: str) -> tuple[str | None, str | None]:
     """The exception type (without its module) and message that the issue reports."""
     text = re.sub(r"(?m)^(?:>[ \t]?)+", "", text.replace("\r\n", "\n"))  # quoted text
-    after_headers = text.split("Traceback (most recent call last):")[1:]
+    *before, after = text.split("Traceback (most recent call last):")
     # The last traceback wins; without one, the last line that names an error.
-    end = _last_line_of(after_headers[-1]) if after_headers else None
+    end = None
+    if before:
+        header_line = before[-1].rpartition("\n")[2]
+        end = _last_line_of(after, header_line[: len(header_line) - len(header_line.lstrip())])
     if end is None:
         lines = list(ERROR_LINE.finditer(text))
         end = lines[-1] if lines else None
@@ -116,6 +125,12 @@ def wrap_snippet(snippet: str, path: str) -> ReproTest:
             body.append(node)
     top.sort(key=lambda node: node.module != "__future__")
     test = ast.parse("def test_kulp_issue():\n    pass")
-    test.body[0].body = body or test.body[0].body
+    # A reporter may paste a whole pytest test; defining it here would not run it.
+    calls = [
+        ast.parse(f"{node.name}()").body[0]
+        for node in body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_") and not node.args.args
+    ]
+    test.body[0].body = [*body, *calls] or test.body[0].body
     test.body[0:0] = top
     return ReproTest(path=path, code=ast.unparse(test) + "\n")
