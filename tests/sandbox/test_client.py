@@ -14,7 +14,7 @@ def boom(*args, **kwargs):
 
 def test_three_tools_are_exposed():
     with Sandbox(server) as sb:
-        assert sorted(sb.tool_names()) == ["checkout_commit", "install_project", "run_test"]
+        assert sorted(sb.tool_names()) == ["checkout_commit", "install_project", "remove_workspace", "run_test"]
 
 
 def test_checkout_returns_model(monkeypatch, tmp_path):
@@ -98,3 +98,11 @@ def test_works_as_a_separate_process(tmp_path):
 
 def test_git_in_the_server_never_waits_for_a_password(tmp_path):
     assert server_process(tmp_path).env["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_remove_passes_the_workspace_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(docker, "remove", lambda *a: seen.append(a[0]))
+    with Sandbox(server) as sb:
+        sb.remove("w")
+    assert seen == ["w"]

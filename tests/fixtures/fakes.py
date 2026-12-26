@@ -56,6 +56,10 @@ class FakeSandbox:
     def __init__(self, runs: list[RunResult] = (), workspace_path: str = "ws/w1", installs: bool = True):
         self.runs, self.workspace_path, self.installs = list(runs), workspace_path, installs
         self.run_count, self.codes, self.paths, self.checkouts, self.cap_dates = 0, [], [], [], []
+        self.removed = []
+
+    def remove(self, workspace_id: str) -> None:
+        self.removed.append(workspace_id)
 
     def checkout(self, repo_url: str, commit: str) -> Workspace:
         self.checkouts.append((repo_url, commit))

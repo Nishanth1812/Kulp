@@ -1,4 +1,4 @@
-"""The sandbox as an MCP server with three tools. Run with `python -m kulp.sandbox.server`."""
+"""The sandbox as an MCP server with four tools. Run with `python -m kulp.sandbox.server`."""
 
 import functools
 import os
@@ -53,6 +53,13 @@ def install_project(workspace_id: str, cap_date: str | None = None) -> InstallRe
 def run_test(workspace_id: str, path: str, code: str | None = None, timeout_s: int = 300) -> RunResult:
     """Run pytest on a path with no network. With code, write that test file first."""
     return docker.run_test(workspace_id, path, code, _workdir(), timeout_s)
+
+
+@_tool
+def remove_workspace(workspace_id: str) -> bool:
+    """Delete one checkout and its image."""
+    docker.remove(workspace_id, _workdir())
+    return True
 
 
 if __name__ == "__main__":

@@ -448,3 +448,24 @@ def test_a_folder_is_cloned_directly_with_every_commit_in_it(tmp_path):
     workspace_ = checkout(str(repo), only_on_branch, tmp_path / "work")
     assert workspace_.commit == only_on_branch
     assert not (tmp_path / "work" / "mirrors").exists()
+
+
+def test_remove_deletes_the_checkout_and_its_image(tmp_path):
+    workspace(tmp_path)
+    locked = tmp_path / "ws" / "w1" / "locked"
+    locked.write_text("x", encoding="utf-8")
+    locked.chmod(0o444)  # git marks its own files like this
+    fake = FakeDocker()
+    docker.remove("w1", tmp_path, run=fake)
+    assert not (tmp_path / "ws" / "w1").exists()
+    assert fake.argv("rmi") == ["docker", "rmi", "-f", "kulp-ws:w1"]
+
+
+def test_remove_of_something_already_gone_is_fine(tmp_path):
+    docker.remove("w1", tmp_path, run=FakeDocker(fail="rmi"))
+
+
+@pytest.mark.parametrize("workspace_id", ["", "..", "../x", "a/b"])
+def test_remove_refuses_a_bad_id(tmp_path, workspace_id):
+    with pytest.raises(ValueError, match="workspace"):
+        docker.remove(workspace_id, tmp_path, run=FakeDocker())

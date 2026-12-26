@@ -6,7 +6,10 @@ has no network while tests run.
 """
 
 import hashlib
+import os
 import re
+import shutil
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -269,6 +272,24 @@ def install(
         return _install_as_of(run, path, image, cap_date)
     ok, out = _container(run, IMAGE, _install_script(path), (f"{path}/.", "/src"), image)
     return InstallResult(ok=ok, cache_key=image if ok else None, log_tail="" if ok else out)
+
+
+def _force(function: Callable, path: str, error: BaseException) -> None:
+    """git marks its files read-only, which Windows will not delete as they are."""
+    if os.path.islink(path):  # never change what a stranger's link points at
+        return
+    try:
+        os.chmod(path, stat.S_IRWXU)
+        function(path)
+    except OSError:
+        pass  # already gone, or in use: a leftover folder is not worth failing a run for
+
+
+def remove(workspace_id: str, workdir: Path, run: Callable = subprocess.run) -> None:
+    """Delete one checkout and its image. What is already gone is not an error."""
+    path = workdir / "ws" / _checked_id(workspace_id)
+    _call(run, ["docker", "rmi", "-f", f"kulp-ws:{workspace_id}"], timeout=120)
+    shutil.rmtree(path, onexc=_force)
 
 
 def run_test(

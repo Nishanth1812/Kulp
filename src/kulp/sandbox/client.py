@@ -67,6 +67,9 @@ class Sandbox:
     def install(self, workspace_id: str, cap_date: str | None = None) -> InstallResult:
         return InstallResult(**self._call("install_project", workspace_id=workspace_id, cap_date=cap_date))
 
+    def remove(self, workspace_id: str) -> None:
+        self._call("remove_workspace", workspace_id=workspace_id)
+
     def run_test(
         self, workspace_id: str, path: str, code: str | None = None, timeout_s: int = 300
     ) -> RunResult:
