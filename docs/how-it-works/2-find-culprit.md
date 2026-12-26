@@ -2,7 +2,7 @@
 
 **Goal:** name the commit that broke it, or say "not sure".
 
-**Built so far:** the questions about git history, and installing an old commit, and the good/bad/skip answer for one commit (Tasks 1–2 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
+**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, and the search for a good release (Tasks 1–3 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
 
 ## The idea
 
@@ -74,6 +74,18 @@ It stops as soon as the answer must be "skip". **"Skip" is what keeps the search
 **What a real run showed.** For more-itertools issue 1192, `evaluate` answered "bad" for the buggy commit and for release 8.12.0 alike: that bug is as old as the feature. It took 105 and 44 seconds, so a search of a dozen checks takes many minutes.
 
 **Disk.** Every check leaves a checkout in the work folder and a Docker image. Nothing removes them yet.
+
+## Finding a good release
+
+The binary search needs two ends: a commit with the bug (HEAD) and an older one without it. `find_good` in [analysis/good_point.py](../../src/kulp/analysis/good_point.py) finds the older one.
+
+1. If the reporter named a version that worked, try that first. It costs one check and often ends the search.
+2. Otherwise walk back through releases, newest first, and stop at the first that evaluates "good". "Bad" and "skip" both mean: keep walking.
+3. Give up after 10 releases. The answer is then "not sure", never "the oldest commit I tried".
+
+A version the reporter names is ignored if it was released after HEAD, because it might pass only because it already contains the fix.
+
+**Limit.** Ten releases is not far for a project that releases often. In more-itertools, which has 62 releases, the newest ten reach back only to 10.4.0. A bug older than that is found only if the reporter names a version that worked.
 
 ## Problems we hit
 
