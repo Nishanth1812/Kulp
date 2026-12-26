@@ -26,6 +26,15 @@ def test_checkout_returns_model(monkeypatch, tmp_path):
     assert seen == [("u", "abc", tmp_path)]
 
 
+@pytest.mark.parametrize("cap_date", [None, "2022-01-15T00:00:00Z"])
+def test_install_passes_the_date_on(monkeypatch, cap_date):
+    seen = []
+    monkeypatch.setattr(docker, "install", lambda *a: seen.append(a) or InstallResult(ok=True))
+    with Sandbox(server) as sb:
+        sb.install("w", cap_date) if cap_date else sb.install("w")
+    assert [(workspace_id, date) for workspace_id, _, date in seen] == [("w", cap_date)]
+
+
 def test_install_returns_model(monkeypatch):
     monkeypatch.setattr(docker, "install", lambda *a: InstallResult(ok=False, log_tail="no such package"))
     with Sandbox(server) as sb:

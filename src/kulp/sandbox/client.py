@@ -64,8 +64,8 @@ class Sandbox:
     def checkout(self, repo_url: str, commit: str) -> Workspace:
         return Workspace(**self._call("checkout_commit", repo_url=repo_url, commit=commit))
 
-    def install(self, workspace_id: str) -> InstallResult:
-        return InstallResult(**self._call("install_project", workspace_id=workspace_id))
+    def install(self, workspace_id: str, cap_date: str | None = None) -> InstallResult:
+        return InstallResult(**self._call("install_project", workspace_id=workspace_id, cap_date=cap_date))
 
     def run_test(
         self, workspace_id: str, path: str, code: str | None = None, timeout_s: int = 300

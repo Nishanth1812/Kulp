@@ -55,13 +55,14 @@ class FakeSandbox:
 
     def __init__(self, runs: list[RunResult] = (), workspace_path: str = "ws/w1", installs: bool = True):
         self.runs, self.workspace_path, self.installs = list(runs), workspace_path, installs
-        self.run_count, self.codes, self.paths, self.checkouts = 0, [], [], []
+        self.run_count, self.codes, self.paths, self.checkouts, self.cap_dates = 0, [], [], [], []
 
     def checkout(self, repo_url: str, commit: str) -> Workspace:
         self.checkouts.append((repo_url, commit))
         return Workspace(id="w1", path=self.workspace_path, commit="abc123")
 
-    def install(self, workspace_id: str) -> InstallResult:
+    def install(self, workspace_id: str, cap_date: str | None = None) -> InstallResult:
+        self.cap_dates.append(cap_date)
         return InstallResult(ok=self.installs, log_tail="" if self.installs else "no matching distribution")
 
     def run_test(self, workspace_id: str, path: str, code: str | None = None, timeout_s: int = 300) -> RunResult:

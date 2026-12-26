@@ -44,9 +44,9 @@ def checkout_commit(repo_url: str, commit: str) -> Workspace:
 
 
 @_tool
-def install_project(workspace_id: str) -> InstallResult:
-    """Install a checkout in a container and keep the result as an image."""
-    return docker.install(workspace_id, _workdir())
+def install_project(workspace_id: str, cap_date: str | None = None) -> InstallResult:
+    """Install a checkout in a container and keep the result as an image. With cap_date, as of that day."""
+    return docker.install(workspace_id, _workdir(), cap_date)
 
 
 @_tool
