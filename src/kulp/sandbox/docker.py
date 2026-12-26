@@ -12,7 +12,10 @@ import tomllib
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from datetime import date, timedelta
 from pathlib import Path, PurePosixPath
+
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from kulp.models import InstallResult, RunResult, Workspace
 
@@ -24,6 +27,16 @@ LIMITS = [
 INSTALL_TIMEOUT_S = 900
 MAX_PYPROJECT_BYTES = 1_000_000
 TEST_GROUPS = ("test", "tests", "testing", "dev")
+# When each CPython came out, newest first. No 3.14: this uv can only fetch a beta of it.
+PYTHONS = {
+    "3.13": date(2024, 10, 7),
+    "3.12": date(2023, 10, 2),
+    "3.11": date(2022, 10, 24),
+    "3.10": date(2021, 10, 4),
+    "3.9": date(2020, 10, 5),
+    "3.8": date(2019, 10, 14),
+}
+SETTLED = timedelta(days=180)  # how long before projects can be expected to run on a new Python
 # git runs on this machine, on a stranger's repository, so none of its hooks may run.
 GIT_SETTINGS = [
     "-c", "core.hooksPath=/dev/null",
@@ -80,6 +93,24 @@ def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subproce
     _git(run, "-C", str(path), "checkout", "--detach", commit)
     _git(run, "-C", str(path), "remote", "remove", "origin")  # its address is a folder on this machine
     return Workspace(id=workspace_id, path=str(path), commit=_git(run, "-C", str(path), "rev-parse", "HEAD"))
+
+
+def pick_python(requires_python: str | None, commit_date: str) -> str:
+    """The Python a commit would most likely have been run with."""
+    try:
+        allowed = SpecifierSet(requires_python or "")
+    except InvalidSpecifier:
+        allowed = SpecifierSet()
+    # Both ends of a series, so that ">=3.8.1" and "<=3.12" each allow their own.
+    fits = [v for v in PYTHONS if v in allowed or f"{v}.99" in allowed] or [list(PYTHONS)[-1]]
+    day = date.fromisoformat(commit_date[:10])
+    return next((v for v in fits if PYTHONS[v] + SETTLED <= day), fits[-1])
+
+
+def env_key(python: str, pins: str) -> str:
+    """Names one set of installed packages, so commits that need the same set share it."""
+    lines = sorted(line for line in map(str.strip, pins.splitlines()) if line and not line.startswith("#"))
+    return hashlib.sha256("\n".join([IMAGE, python, *lines]).encode()).hexdigest()
 
 
 def _install_script(path: Path) -> str:

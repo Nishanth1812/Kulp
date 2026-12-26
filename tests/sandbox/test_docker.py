@@ -284,3 +284,28 @@ def test_checking_out_a_strangers_project_runs_none_of_its_hooks(tmp_path, monke
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     checkout(str(repo), "HEAD", tmp_path / "work")
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "requires, date, want",
+    [
+        (None, "2022-01-15T00:00:00Z", "3.9"),  # 3.10 was only three months old
+        (None, "2022-04-02T00:00:00Z", "3.10"),  # and then 180 days old
+        (">=3.11", "2022-01-15T00:00:00Z", "3.11"),  # what the project needs wins over the date
+        (">=3.8.1", "2020-08-01T00:00:00Z", "3.8"),
+        ("<3.12,>=3.8", "2026-01-01T00:00:00Z", "3.11"),
+        ("<=3.12", "2026-01-01T00:00:00Z", "3.12"),
+        (None, "2026-12-01T00:00:00Z", "3.13"),  # 3.14 cannot be fetched properly yet
+        (None, "2015-01-01T00:00:00Z", "3.8"),  # older than the oldest we can fetch
+        ("<3.0", "2022-01-15T00:00:00Z", "3.8"),  # nothing fits: let the install say why
+        ("not a version rule", "2022-01-15T00:00:00Z", "3.9"),
+    ],
+)
+def test_pick_python(requires, date, want):
+    assert docker.pick_python(requires, date) == want
+
+
+def test_env_key_ignores_order_and_comments():
+    assert docker.env_key("3.9", "a==1\nb==2\n") == docker.env_key("3.9", "# via x\nb==2\n    # via a\n\na==1\n")
+    assert docker.env_key("3.9", "a==1") != docker.env_key("3.10", "a==1")
+    assert docker.env_key("3.9", "a==1") != docker.env_key("3.9", "a==2")

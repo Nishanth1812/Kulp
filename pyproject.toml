@@ -16,6 +16,7 @@ agent = [
     "openai",
     "google-genai>=3,<4",
     "langfuse>=5,<6",
+    "packaging>=26.4",
 ]
 
 [project.scripts]

@@ -732,6 +732,7 @@ agent = [
     { name = "langgraph-checkpoint-postgres" },
     { name = "mcp" },
     { name = "openai" },
+    { name = "packaging" },
     { name = "psycopg", extra = ["pool"] },
 ]
 
@@ -749,6 +750,7 @@ requires-dist = [
     { name = "langgraph-checkpoint-postgres", marker = "extra == 'agent'" },
     { name = "mcp", marker = "extra == 'agent'", specifier = ">=2,<3" },
     { name = "openai", marker = "extra == 'agent'" },
+    { name = "packaging", marker = "extra == 'agent'", specifier = ">=26.4" },
     { name = "psycopg", extras = ["binary"] },
     { name = "psycopg", extras = ["pool"], marker = "extra == 'agent'" },
     { name = "pydantic" },
