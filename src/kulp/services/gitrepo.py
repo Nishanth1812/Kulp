@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 
 from kulp.sandbox.docker import GIT_SETTINGS, _call, _git
 
-# A final release: 1, 1.2, v1.2.3. Anything else (rc1, post1, "latest") is left out.
-RELEASE = re.compile(r"v?(\d+(?:\.\d+)*)")
+# A final release: 1, v1.2.3, or with a name first (pyparsing_3.0.9). Anything else (rc1, post1, "latest") is left out.
+RELEASE = re.compile(r"(?:[A-Za-z][A-Za-z_-]*[_-])?v?(\d+(?:\.\d+)*)")
 
 # For the one commit made here. `_git` has already switched hooks off.
 IDENTITY = [

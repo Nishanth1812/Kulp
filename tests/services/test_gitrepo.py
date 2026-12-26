@@ -85,6 +85,17 @@ def test_release_tags_of_a_repository_without_any(make_repo):
     assert release_tags(str(root), "HEAD") == []
 
 
+def test_release_tags_may_start_with_the_project_name(make_repo):
+    root, shas = make_repo([{"a.txt": "1\n"}])
+    for name in ("pyparsing_3.0.9", "release-2.4", "2.0"):
+        git(root, "tag", name)
+    for name in ("pkg_4.0rc1", "3.2.0_docs", "build42"):  # still not releases
+        git(root, "tag", name)
+    assert release_tags(str(root), "HEAD") == ["pyparsing_3.0.9", "release-2.4", "2.0"]
+    assert resolve_version(str(root), "3.0.9") == shas[0]
+    assert resolve_version(str(root), "4.0") is None
+
+
 @pytest.mark.parametrize("asked", ["1.1", "v1.1", "1.1.0"])
 def test_resolve_version(tagged_repo, asked):
     assert resolve_version(tagged_repo.path, asked) == tagged_repo.sha("v1.1")
