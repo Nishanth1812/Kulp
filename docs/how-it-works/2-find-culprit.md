@@ -80,12 +80,12 @@ It stops as soon as the answer must be "skip". **"Skip" is what keeps the search
 The binary search needs two ends: a commit with the bug (HEAD) and an older one without it. `find_good` in [analysis/good_point.py](../../src/kulp/analysis/good_point.py) finds the older one.
 
 1. If the reporter named a version that worked, try that first. It costs one check and often ends the search.
-2. Otherwise walk back through releases, newest first, and stop at the first that evaluates "good". "Bad" and "skip" both mean: keep walking.
-3. Give up after 10 releases. The answer is then "not sure", never "the oldest commit I tried".
+2. Otherwise go back through releases in growing steps: the 1st, 2nd, 4th, 8th, 16th newest and so on, and finally the oldest. Stop at the first that evaluates "good". "Bad" and "skip" both mean: keep going.
+3. Give up after 10 of them. The answer is then "not sure", never "the oldest commit I tried".
 
 A version the reporter names is ignored if it was released after HEAD, because it might pass only because it already contains the fix.
 
-**Limit.** Ten releases is not far for a project that releases often. In more-itertools, which has 62 releases, the newest ten reach back only to 10.4.0. A bug older than that is found only if the reporter names a version that worked.
+**Why growing steps.** The first version of this walked the newest releases one by one. more-itertools has 62 releases, and ten of them reach back only to 10.4.0, so anything older was lost. With growing steps, seven checks cover all 62. The price is that the release found may be further from the bug than needed, which costs the binary search two or three more checks.
 
 ## Problems we hit
 

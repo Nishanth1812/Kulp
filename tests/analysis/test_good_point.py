@@ -17,10 +17,10 @@ class Evaluate:
         return self.verdicts.get(sha, "bad")
 
 
-def repository(root, monkeypatch, tags):
-    """One commit a year from 2020, then HEAD; `tags` names a release for a commit's position."""
+def repository(root, monkeypatch, tags, commits=5):
+    """One commit a year from 2020, the last being HEAD; `tags` names a release for a commit's position."""
     shas = []
-    for year in range(2020, 2025):
+    for year in range(2020, 2020 + commits):
         monkeypatch.setenv("GIT_COMMITTER_DATE", f"{year}-01-01T00:00:00+00:00")
         if not shas:
             _, shas = make_repo(root, [{"a.txt": "0\n"}])
@@ -92,3 +92,21 @@ def test_a_reported_version_released_after_head_is_not_tried(tagged_repo):
     evaluate = Evaluate({tagged_repo.shas[2]: "good"})
     assert find_good(tagged_repo.path, tagged_repo.shas[1], "1.2", evaluate) is None
     assert tagged_repo.shas[2] not in evaluate.asked
+
+
+@pytest.fixture
+def many_releases(tmp_path, monkeypatch):
+    return repository(tmp_path / "repo", monkeypatch, {f"1.{n}": n for n in range(20)}, commits=21)
+
+
+def test_older_releases_are_reached_in_growing_steps(many_releases):
+    evaluate = Evaluate()
+    assert find_good(many_releases.path, many_releases.head, None, evaluate) is None
+    newest_first = many_releases.shas[:20][::-1]
+    # The 1st, 2nd, 4th, 8th, 16th, and the oldest.
+    assert evaluate.asked == [newest_first[i] for i in (0, 1, 3, 7, 15, 19)]
+
+
+def test_a_good_release_far_back_is_found(many_releases):
+    evaluate = Evaluate({sha: "good" for sha in many_releases.shas[:8]})
+    assert find_good(many_releases.path, many_releases.head, None, evaluate) == many_releases.shas[4]
