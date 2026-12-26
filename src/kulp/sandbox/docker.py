@@ -24,7 +24,13 @@ LIMITS = [
 INSTALL_TIMEOUT_S = 900
 MAX_PYPROJECT_BYTES = 1_000_000
 TEST_GROUPS = ("test", "tests", "testing", "dev")
-GIT_SETTINGS = ["-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.logAllRefUpdates=false"]
+# git runs on this machine, on a stranger's repository, so none of its hooks may run.
+GIT_SETTINGS = [
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "core.autocrlf=false",
+    "-c", "core.longpaths=true",
+    "-c", "core.logAllRefUpdates=false",
+]  # fmt: skip
 
 # $1 is the test path, $2 says whether to write stdin there first, $3 separates the log from the report.
 TEST_SCRIPT = """

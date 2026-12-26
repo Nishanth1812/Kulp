@@ -11,9 +11,8 @@ from kulp.sandbox.docker import _git
 # A final release: 1, 1.2, v1.2.3. Anything else (rc1, post1, "latest") is left out.
 RELEASE = re.compile(r"v?(\d+(?:\.\d+)*)")
 
-# The repository is a stranger's and this runs on the host: none of its hooks may run.
-SAFE = [
-    "-c", "core.hooksPath=/dev/null",
+# For the one commit made here. `_git` has already switched hooks off.
+IDENTITY = [
     "-c", "commit.gpgsign=false",
     "-c", "user.name=kulp",
     "-c", "user.email=kulp@localhost",
@@ -21,7 +20,7 @@ SAFE = [
 
 
 def _run(repo_dir: str, *args: str) -> str:
-    return _git(subprocess.run, "-C", repo_dir, *SAFE, *args)
+    return _git(subprocess.run, "-C", repo_dir, *IDENTITY, *args)
 
 
 def _numbers(match: re.Match) -> list[int]:

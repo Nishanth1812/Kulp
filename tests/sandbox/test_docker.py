@@ -4,6 +4,7 @@ import pytest
 
 from kulp.sandbox import docker
 from kulp.sandbox.docker import checkout, install, parse_junit, run_test
+from tests.fixtures.fakes import git, make_repo, write_files
 
 SUITE = "<testsuites><testsuite>{}</testsuite></testsuites>"
 
@@ -269,3 +270,17 @@ def test_a_pyproject_linking_outside_the_checkout_is_not_read(tmp_path):
     except OSError:
         pytest.skip("this machine does not allow links")
     assert "--group" not in docker._install_script(repo)
+
+
+def test_checking_out_a_strangers_project_runs_none_of_its_hooks(tmp_path, monkeypatch):
+    marker = tmp_path / "ran"
+    repo, _ = make_repo(tmp_path / "repo", [{"a.txt": "1\n"}])
+    write_files(repo, {"hooks/post-checkout": f"#!/bin/sh\necho ran > '{marker.as_posix()}'\n"})
+    git(repo, "add", "-A")
+    git(repo, "update-index", "--chmod=+x", "hooks/post-checkout")
+    git(repo, "commit", "-m", "hooks")
+    config = tmp_path / "gitconfig"
+    config.write_text("[core]\n\thooksPath = hooks\n", encoding="utf-8")  # as some machines are set up
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    checkout(str(repo), "HEAD", tmp_path / "work")
+    assert not marker.exists()
