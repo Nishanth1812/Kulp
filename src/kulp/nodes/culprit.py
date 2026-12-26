@@ -1,5 +1,6 @@
 """Third step: name the commit that broke it, or say why not. No model is asked."""
 
+import logging
 from collections.abc import Callable
 
 from kulp.analysis.bisect import NOT_INSTALLED, bisect, make_evaluator
@@ -9,19 +10,25 @@ from kulp.deps import Deps
 from kulp.models import Culprit, RunState
 from kulp.services.gitrepo import diff, subject
 
+log = logging.getLogger(__name__)
+
 
 def _search(state: RunState, evaluate: Callable, skips: list[str]) -> tuple[str, str, str]:
     """(a good commit, the culprit, "") or ("", "", why not)."""
+    log.info("Checking the test on HEAD, with the packages of its date")
     # HEAD again, built as of its own date: this is also what catches a flaky test.
     if (verdict := evaluate(state.head_sha)) != "bad":
         why = skips[-1] if verdict == "skip" else "the test passes"
         return "", "", f"on HEAD, with the packages of its date, {why}"
+    log.info("Looking for a release where it passes")
     good = find_good(state.repo_dir, state.head_sha, state.report.worked_in, evaluate)
     if good is None:
         return "", "", "found no release where the test passes"
+    log.info("Binary search between that release and HEAD")
     found = bisect(state.repo_dir, good, state.head_sha, evaluate)
     if found.culprit is None:
         return "", "", found.reason
+    log.info("Confirming commit %s", found.culprit[:12])
     ok, why = confirm(state.repo_dir, state.head_sha, found.culprit, evaluate)
     return (good, found.culprit, "") if ok else ("", "", why)
 
@@ -29,7 +36,9 @@ def _search(state: RunState, evaluate: Callable, skips: list[str]) -> tuple[str,
 def find_culprit(state: RunState, deps: Deps) -> dict:
     first_reason = ""
     # shortcut: no cross-check between candidates, add one if Phase 5 shows wrong culprits from bad tests
-    for test, head_run in zip(state.candidates, state.candidate_runs, strict=True):
+    pairs = zip(state.candidates, state.candidate_runs, strict=True)
+    for number, (test, head_run) in enumerate(pairs, start=1):
+        log.info("Searching for the commit with test %d of %d", number, len(state.candidates))
         skips: list[str] = []
         candidate = state.model_copy(update={"test": test, "head_run": head_run})
         try:

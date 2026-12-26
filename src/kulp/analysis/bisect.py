@@ -1,6 +1,9 @@
 """Is the bug there at a commit? No model is asked: running the test decides."""
 
+import logging
+import time
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Literal
 
 from pydantic import BaseModel
@@ -10,6 +13,7 @@ from kulp.models import RunResult, RunState
 from kulp.services.gitrepo import bisect_command, commit_date, full_sha, merge_base
 
 Verdict = Literal["good", "bad", "skip"]
+log = logging.getLogger(__name__)
 
 
 class BisectResult(BaseModel):
@@ -47,21 +51,30 @@ def make_evaluator(deps: Deps, state: RunState, skips: list[str] | None = None) 
     """
     skips = [] if skips is None else skips
 
-    def evaluate(sha: str, cap_date: str | None = None) -> Verdict:
-        # shortcut: every checkout and image is kept; remove them here when disk use matters
-        workspace = deps.sandbox.checkout(state.repo_dir, sha)
-        installed = deps.sandbox.install(workspace.id, cap_date or commit_date(state.repo_dir, sha))
+    def judge(workspace_id: str, sha: str, cap_date: str | None) -> Verdict:
+        installed = deps.sandbox.install(workspace_id, cap_date or commit_date(state.repo_dir, sha))
         if not installed.ok:
             skips.append(f"{NOT_INSTALLED}: {installed.log_tail[-300:]}")
             return "skip"
         expected = state.head_run.exception_type
-        runs = [deps.sandbox.run_test(workspace.id, state.test.path, state.test.code)]
+        runs = [deps.sandbox.run_test(workspace_id, state.test.path, state.test.code)]
         # Once it is "skip", more runs cannot change it.
         while len(runs) < deps.settings.repeats and classify(runs, expected) != "skip":
-            runs.append(deps.sandbox.run_test(workspace.id, state.test.path, state.test.code))
+            runs.append(deps.sandbox.run_test(workspace_id, state.test.path, state.test.code))
         verdict = classify(runs, expected)
         if verdict == "skip":
             skips.append(_why_skipped(runs))
+        return verdict
+
+    def evaluate(sha: str, cap_date: str | None = None) -> Verdict:
+        started = time.monotonic()
+        workspace = deps.sandbox.checkout(state.repo_dir, sha)
+        try:
+            verdict = judge(workspace.id, sha, cap_date)
+        finally:  # a search checks dozens of commits: keep none of their checkouts or images
+            with suppress(Exception):  # failing to tidy must not replace the answer or the real error
+                deps.sandbox.remove(workspace.id)
+        log.info("  commit %s: %s (%.0fs)", sha[:12], verdict, time.monotonic() - started)
         return verdict
 
     return evaluate

@@ -93,6 +93,9 @@ class HistorySandbox:
         self.repo, self.flaky, self.uninstallable, self.dies = repo, flaky, set(uninstallable), dies
         self.runs, self.checkouts = 0, []
 
+    def remove(self, workspace_id):
+        pass
+
     def checkout(self, repo_url, commit):
         if self.dies and self.checkouts:
             raise SandboxError("Docker is not running")
@@ -193,3 +196,12 @@ def test_a_search_that_crashes_keeps_the_reproduction(history, flushed):
     state = graph.run(URL, history_deps(history, dies=True))
     assert state.status == "not_sure" and "Docker is not running" in state.reason
     assert state.test is not None
+
+
+def test_progress_is_reported_stage_by_stage(history, flushed, caplog):
+    caplog.set_level("INFO", logger="kulp")
+    graph.run(URL, history_deps(history))
+    told = caplog.text
+    stages = ["Reading the issue", "Reproducing", "Checking the test on HEAD", "Looking for a release",
+              "Binary search", "Confirming"]
+    assert [told.index(stage) for stage in stages] == sorted(told.index(stage) for stage in stages)

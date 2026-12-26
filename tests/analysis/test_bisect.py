@@ -216,3 +216,32 @@ def test_evaluate_notes_nothing_when_it_can_tell(state):
     skips = []
     make_evaluator(deps_with(), state, skips)(state.head_sha)
     assert skips == []
+
+
+@pytest.mark.parametrize("installs", [True, False])
+def test_evaluate_cleans_up_after_itself(state, installs):
+    deps = deps_with(installs=installs)
+    make_evaluator(deps, state)(state.head_sha)
+    assert deps.sandbox.removed == ["w1"]
+
+
+def test_evaluate_cleans_up_when_a_run_crashes_and_a_failed_cleanup_hides_nothing(state):
+    deps = deps_with()
+
+    def fail(*args, **kwargs):
+        raise OSError("docker is gone")
+
+    def cannot(workspace_id):
+        deps.sandbox.removed.append(workspace_id)
+        raise RuntimeError("cannot remove")
+
+    deps.sandbox.run_test, deps.sandbox.remove = fail, cannot
+    with pytest.raises(OSError, match="docker is gone"):
+        make_evaluator(deps, state)(state.head_sha)
+    assert deps.sandbox.removed == ["w1"]
+
+
+def test_evaluate_reports_each_commit_it_checks(state, caplog):
+    caplog.set_level("INFO", logger="kulp")
+    make_evaluator(deps_with(), state)(state.head_sha)
+    assert f"{state.head_sha[:12]}: good" in caplog.text

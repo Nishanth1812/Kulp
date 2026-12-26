@@ -1,4 +1,5 @@
 import io
+import logging
 import sys
 from contextlib import nullcontext
 
@@ -111,3 +112,15 @@ def test_control_characters_from_an_issue_never_reach_the_terminal(monkeypatch, 
     answers(monkeypatch, status="not_reproduced", reason="a\x1b]0;owned\x07\x9bb\r\n\tc")
     cli.main(["run", URL])
     assert capsys.readouterr().out == "Could not reproduce: a]0;ownedb\n\tc\n"
+
+
+def test_progress_goes_to_stderr_and_leaves_stdout_for_the_answer(monkeypatch, capsys):
+    def run(url, deps, ref=None):
+        logging.getLogger("kulp.anything").info("working on it")
+        return RunState(run_id="r", issue_url=url, status="not_reproduced", reason="test passed")
+
+    monkeypatch.setattr(cli, "run", run)
+    cli.main(["run", URL])
+    cli.main(["run", URL])
+    out, err = capsys.readouterr()
+    assert err.count("working on it") == 2 and "working" not in out  # one line a run, not one a handler

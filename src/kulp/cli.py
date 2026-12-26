@@ -1,6 +1,7 @@
 """The `kulp` command."""
 
 import argparse
+import logging
 import re
 import sys
 
@@ -18,6 +19,12 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # all but newline and ta
 def _show(text: str, file=None) -> None:
     # Text from the issue and the model ends up here; it must not be able to drive the terminal.
     print(CONTROL.sub("", text), file=file)
+
+
+def _show_progress() -> None:
+    log = logging.getLogger("kulp")
+    log.handlers = [logging.StreamHandler()]  # stderr, so that stdout holds only the answer
+    log.setLevel(logging.INFO)
 
 
 def _report(state: RunState) -> int:
@@ -51,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         parse_issue_url(args.issue_url)  # a bad address should fail before anything starts
         settings = Settings.from_env()
+        _show_progress()
         with Sandbox(server_process(settings.workdir)) as sandbox:
             state = run(args.issue_url, Deps(make_llm(settings), sandbox, settings, fetch_issue), ref=args.ref)
     except Exception as error:  # last line of defence: one readable line, not a traceback

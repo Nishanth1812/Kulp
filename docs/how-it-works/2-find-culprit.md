@@ -28,7 +28,7 @@ flowchart TD
 
 Phase 1 keeps up to three accepted tests. Each gets its own attempt, with its own way of failing on HEAD to compare against, and the first confirmed commit wins.
 
-`kulp run` prints `Culprit: <commit> <title>` (exit code 0) or `Not sure: <reason>` (exit code 2), and the failing test either way. If Docker or git fails during the search, the answer is "not sure" with the error, so the reproduction is not lost.
+While it works, `kulp run` prints a line for each stage and for each commit checked, to stderr. At the end it prints `Culprit: <commit> <title>` (exit code 0) or `Not sure: <reason>` (exit code 2), and the failing test either way. If Docker or git fails during the search, the answer is "not sure" with the error, so the reproduction is not lost.
 
 ## Git history
 
@@ -95,7 +95,7 @@ It stops as soon as the answer must be "skip". **"Skip" is what keeps the search
 
 **What a real run showed.** For more-itertools issue 1192, `evaluate` answered "bad" for the buggy commit and for release 8.12.0 alike: that bug is as old as the feature. It took 105 and 44 seconds, so a search of a dozen checks takes many minutes.
 
-**Disk.** Every check leaves a checkout in the work folder and a Docker image. Nothing removes them yet.
+**Disk.** A search checks dozens of commits, so each checkout and its image are removed once checked. The `kulp-env` images of installed packages are kept, because other commits reuse them.
 
 ## Finding a good release
 
