@@ -5,7 +5,7 @@ from contextlib import nullcontext
 import pytest
 
 from kulp import cli
-from kulp.models import ReproTest, RunState
+from kulp.models import Culprit, ReproTest, RunState
 from kulp.sandbox.client import SandboxError
 
 URL = "https://github.com/o/r/issues/7"
@@ -33,15 +33,25 @@ def answers(monkeypatch, **fields):
     return calls
 
 
-def test_reproduced_prints_the_test_and_exits_0(monkeypatch, capsys):
-    test = ReproTest(path="tests/test_kulp_7.py", code="def test_kulp_issue():\n    boom()\n")
-    calls = answers(monkeypatch, status="reproduced", reason="it raised ValueError", head_sha="abc123", test=test)
+TEST = ReproTest(path="tests/test_kulp_7.py", code="def test_kulp_issue():\n    boom()\n")
+
+
+def test_a_culprit_is_printed_with_the_test_and_exits_0(monkeypatch, capsys):
+    culprit = Culprit(sha="0123456789abcdef", subject="Rename separate() to bucket()", diff="+x")
+    calls = answers(monkeypatch, status="culprit_found", culprit=culprit, head_sha="abc123", test=TEST)
     assert cli.main(["run", URL, "--ref", "0ddba11"]) == 0
     out = capsys.readouterr().out
-    assert "Reproduced: it raised ValueError" in out and "Commit: abc123" in out
+    assert "Culprit: 0123456789ab Rename separate() to bucket()\n" in out and "Commit: abc123" in out
     assert "tests/test_kulp_7.py" in out and "    boom()" in out
     url, deps, ref = calls[0]
     assert (url, deps.sandbox, ref) == (URL, "sandbox", "0ddba11")
+
+
+def test_not_sure_says_why_still_prints_the_test_and_exits_2(monkeypatch, capsys):
+    answers(monkeypatch, status="not_sure", reason="the test is flaky", head_sha="abc123", test=TEST)
+    assert cli.main(["run", URL]) == 2
+    out = capsys.readouterr().out
+    assert "Not sure: the test is flaky" in out and "    boom()" in out and "Culprit" not in out
 
 
 def test_cli_exit_code_and_message_when_not_reproduced(monkeypatch, capsys):

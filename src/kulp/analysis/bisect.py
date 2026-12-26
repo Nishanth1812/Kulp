@@ -28,20 +28,41 @@ def classify(runs: list[RunResult], exception_type: str | None) -> Verdict:
     return "skip"
 
 
-def make_evaluator(deps: Deps, state: RunState) -> Callable[..., Verdict]:
-    """`evaluate(sha)` for the state's test; `cap_date` replaces the commit's own date."""
+NOT_INSTALLED = "it could not be installed"
+
+
+def _why_skipped(runs: list[RunResult]) -> str:
+    outcomes = {run.outcome for run in runs}
+    if {"passed", "failed"} <= outcomes:
+        return "the test is flaky: it passed in some runs and failed in others"
+    last = runs[-1]
+    how = " ".join(filter(None, [last.outcome, last.exception_type]))
+    return f"the test did not fail the same way ({how})"
+
+
+def make_evaluator(deps: Deps, state: RunState, skips: list[str] | None = None) -> Callable[..., Verdict]:
+    """`evaluate(sha)` for the state's test; `cap_date` replaces the commit's own date.
+
+    Every "skip" adds the reason for it to `skips`.
+    """
+    skips = [] if skips is None else skips
 
     def evaluate(sha: str, cap_date: str | None = None) -> Verdict:
         # shortcut: every checkout and image is kept; remove them here when disk use matters
         workspace = deps.sandbox.checkout(state.repo_dir, sha)
-        if not deps.sandbox.install(workspace.id, cap_date or commit_date(state.repo_dir, sha)).ok:
+        installed = deps.sandbox.install(workspace.id, cap_date or commit_date(state.repo_dir, sha))
+        if not installed.ok:
+            skips.append(f"{NOT_INSTALLED}: {installed.log_tail[-300:]}")
             return "skip"
         expected = state.head_run.exception_type
         runs = [deps.sandbox.run_test(workspace.id, state.test.path, state.test.code)]
         # Once it is "skip", more runs cannot change it.
         while len(runs) < deps.settings.repeats and classify(runs, expected) != "skip":
             runs.append(deps.sandbox.run_test(workspace.id, state.test.path, state.test.code))
-        return classify(runs, expected)
+        verdict = classify(runs, expected)
+        if verdict == "skip":
+            skips.append(_why_skipped(runs))
+        return verdict
 
     return evaluate
 

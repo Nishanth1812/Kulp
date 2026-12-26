@@ -2,11 +2,33 @@
 
 **Goal:** name the commit that broke it, or say "not sure".
 
-**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, the search for a good release, the binary search and the confirm step (Tasks 1–5 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
+**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, the search for a good release, the binary search, the confirm step and their place in `kulp run` (Tasks 1–6 of 7). Still to do: a trial on real regressions whose breaking commit is known.
 
 ## The idea
 
 The test from Phase 1 is a yes/no detector: it fails today. If it passes on an old release, a commit in between changed that, and a binary search (`git bisect`) finds it. No model is called in this phase; test results make every decision.
+
+## The whole step
+
+[nodes/culprit.py](../../src/kulp/nodes/culprit.py) runs after `reproduce`, only if a test was accepted.
+
+```mermaid
+flowchart TD
+    A[Accepted test] --> B{Fails on HEAD, installed as of its date?}
+    B -->|no: flaky, passes, or will not install| N[next test]
+    B -->|yes| C{Release where it passes?}
+    C -->|no| N
+    C -->|yes| D{Binary search finds one commit?}
+    D -->|no| N
+    D -->|yes| E{Confirmed from three sides?}
+    E -->|no| N
+    E -->|yes| F[culprit_found]
+    N -->|no tests left| G[not_sure, with the first test's reason]
+```
+
+Phase 1 keeps up to three accepted tests. Each gets its own attempt, with its own way of failing on HEAD to compare against, and the first confirmed commit wins.
+
+`kulp run` prints `Culprit: <commit> <title>` (exit code 0) or `Not sure: <reason>` (exit code 2), and the failing test either way. If Docker or git fails during the search, the answer is "not sure" with the error, so the reproduction is not lost.
 
 ## Git history
 
@@ -134,3 +156,21 @@ The undone version is a new commit dated today, so it is installed with HEAD's d
 **Phase 1 ran a project's hooks.** While writing the git helpers we found that checking out a project could run the project's own scripts on your machine, outside Docker, on machines set up to take hooks from a project folder. A test reproduces it; `GIT_SETTINGS` now switches hooks off for every git command.
 
 **Old build tools cannot install in place.** The first real run failed on both projects with `no attribute 'build_editable'`. An "editable" install, which points at the source instead of copying it, needs `setuptools` from August 2022 or later. Kulp now tries it and falls back to a plain install.
+
+## Test yourself
+
+1. Why is a commit that fails with a *different* error "skip" and not "bad"?
+2. Why is HEAD checked again, when Phase 1 already saw the test fail there?
+3. The test passes just before the suspect and fails at it. Why also undo the suspect on today's code?
+4. Why is the shared environment image built without the project in it?
+5. The reporter's "version that worked" was released after the commit under test. Why ignore it?
+
+<details><summary>Answers</summary>
+
+1. An old commit may fail because the feature did not exist yet. Calling that "bad" would blame the wrong commit.
+2. Phase 1 used today's packages. The search uses those of the commit's date, and three runs show whether the test is flaky.
+3. The commits are installed as of different dates, so a library change could explain the difference. Undoing the commit cannot fix that.
+4. Listing the packages runs the project's code, and the image is reused for other commits.
+5. It may pass only because it already contains the fix.
+
+</details>

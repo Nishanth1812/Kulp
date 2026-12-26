@@ -60,6 +60,7 @@ def test_keeps_at_most_three_candidates(tmp_path):
     state, deps = setup(tmp_path, [MATCH])
     out = reproduce(state, deps)
     assert len(out["candidates"]) == 3 == deps.sandbox.run_count and out["test"] == out["candidates"][0]
+    assert len(out["candidate_runs"]) == 3 and out["head_run"] == out["candidate_runs"][0]
 
 
 def test_tests_matching_the_message_come_first(tmp_path):

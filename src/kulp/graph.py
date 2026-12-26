@@ -8,6 +8,7 @@ from langgraph.graph import END, START, StateGraph
 
 from kulp.deps import Deps
 from kulp.models import RunState
+from kulp.nodes.culprit import find_culprit
 from kulp.nodes.intake import intake
 from kulp.nodes.reproduce import reproduce
 
@@ -16,9 +17,12 @@ def build_graph(deps: Deps, checkpointer=None):
     graph = StateGraph(RunState)
     graph.add_node("intake", partial(intake, deps=deps))
     graph.add_node("reproduce", partial(reproduce, deps=deps))
+    graph.add_node("culprit", partial(find_culprit, deps=deps))
     graph.add_edge(START, "intake")
     graph.add_edge("intake", "reproduce")
-    graph.add_edge("reproduce", END)
+    # Only a reproduced bug has a test to search with.
+    graph.add_conditional_edges("reproduce", lambda state: "culprit" if state.status == "reproduced" else END)
+    graph.add_edge("culprit", END)
     return graph.compile(checkpointer=checkpointer)
 
 

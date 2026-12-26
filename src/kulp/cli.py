@@ -21,9 +21,11 @@ def _show(text: str, file=None) -> None:
 
 
 def _report(state: RunState) -> int:
-    if state.status == "reproduced":
-        _show(f"Reproduced: {state.reason}\nCommit: {state.head_sha}\nTest ({state.test.path}):\n\n{state.test.code}")
-        return 0
+    if state.status in ("culprit_found", "not_sure"):
+        found = state.culprit
+        answer = f"Culprit: {found.sha[:12]} {found.subject}" if found else f"Not sure: {state.reason}"
+        _show(f"{answer}\nCommit: {state.head_sha}\nTest ({state.test.path}):\n\n{state.test.code}")
+        return 0 if found else 2
     if state.status == "not_reproduced":
         _show(f"Could not reproduce: {state.reason}")
         return 2
@@ -32,18 +34,18 @@ def _report(state: RunState) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Exit code: 0 reproduced, 2 not reproduced, 1 error."""
+    """Exit code: 0 culprit found, 2 not reproduced or not sure, 1 error."""
     for stream in (sys.stdout, sys.stderr):  # a redirected Windows console cannot print every character
         stream.reconfigure(encoding="utf-8", errors="replace")
 
-    parser = argparse.ArgumentParser(prog="kulp", description="Turn a GitHub issue into a failing test.")
+    parser = argparse.ArgumentParser(prog="kulp", description="Find the commit behind a GitHub issue.")
     commands = parser.add_subparsers(dest="command", required=True)
-    command = commands.add_parser("run", help="reproduce the bug in one issue")
+    command = commands.add_parser("run", help="reproduce one issue and find what broke it")
     command.add_argument("issue_url")
     command.add_argument("--ref", help="commit to treat as HEAD")
     try:
         args = parser.parse_args(argv)
-    except SystemExit as stop:  # argparse exits with 2, which here means "not reproduced"
+    except SystemExit as stop:  # argparse exits with 2, which here means "no answer"
         return 1 if stop.code else 0
 
     try:

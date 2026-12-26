@@ -2,13 +2,13 @@
 
 Kulp takes a GitHub issue, writes a test that fails for the reported reason, finds the commit that broke it, proposes a fix, and posts to GitHub only after a maintainer approves.
 
-**Built so far:** Phase 1. `kulp run <issue-url>` turns an issue into a failing test ([how it works](how-it-works/1-reproduce.md)).
+**Built so far:** Phase 1, and Phase 2 apart from its trial on real regressions. `kulp run <issue-url>` turns an issue into a failing test ([how](how-it-works/1-reproduce.md)) and looks for the commit that broke it ([how](how-it-works/2-find-culprit.md)).
 
 ## Read in this order
 
 1. [Architecture](architecture.md): the whole system on one page.
 2. [Phase 1: Reproduce the bug](how-it-works/1-reproduce.md): how each part works.
-3. [Phase 2: Find the culprit](how-it-works/2-find-culprit.md): being built.
+3. [Phase 2: Find the culprit](how-it-works/2-find-culprit.md): how the breaking commit is found.
 4. [Decisions](decisions.md): why it is built this way.
 5. [How we work](workflow.md): branches, commits, CI and tests.
 6. [Plans](superpowers/plans/2026-12-21-kulp-overview.md): the task-by-task build plans, including phases not built yet.

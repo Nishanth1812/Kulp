@@ -21,7 +21,7 @@ flowchart TD
     D -->|not sure| F
 ```
 
-Phase 1 builds `intake` and `reproduce`. Later phases add the rest.
+Phases 1 and 2 build `intake`, `reproduce` and `culprit`. Later phases add the rest.
 
 ## Run state
 
@@ -31,7 +31,8 @@ Each step receives one `RunState` (in [models.py](../src/kulp/models.py)) and re
 |---|---|
 | Start | `run_id`, `issue_url`, `ref` |
 | intake | `report`, `repo_url`, `repo_dir`, `head_sha` |
-| reproduce | `status`, `reason`, `test`, `head_run`, `candidates` |
+| reproduce | `status`, `reason`, `test`, `head_run`, `candidates`, `candidate_runs` |
+| culprit | `status`, `reason`, `culprit`, `good_sha` (and the `test` that found it) |
 
 ## Folders
 
@@ -42,7 +43,7 @@ Each step receives one `RunState` (in [models.py](../src/kulp/models.py)) and re
 | `src/kulp/services/` | Calls to the outside world: model, GitHub, git, database | GitHub, model and git history |
 | `src/kulp/sandbox/` | Running code in Docker, served over MCP | yes |
 | `src/kulp/analysis/` | Decisions made in code: extracting facts, checking tests, bisecting | extracting facts, building context, checking tests, finding the culprit commit |
-| `src/kulp/nodes/` | One file per graph step | intake, reproduce |
+| `src/kulp/nodes/` | One file per graph step | intake, reproduce, culprit |
 | `src/kulp/graph.py`, `cli.py` | The wiring and the command line | yes |
 | `src/kulp/web/` | The approval page | no |
 | `tests/` | Mirrors `src/kulp/` | yes |

@@ -117,8 +117,11 @@ def reproduce(state: RunState, deps: Deps) -> dict:
     if not search.accepted:
         reason = f"no test failed the way the issue describes after {tries} model attempts"
         reason = f"{reason}; last problem: {search.problem}"
-        return {"status": "not_reproduced", "reason": reason, "test": None, "head_run": None, "candidates": []}
+        return {"status": "not_reproduced", "reason": reason, "test": None, "head_run": None,
+                "candidates": [], "candidate_runs": []}
     best = sorted(search.accepted, key=lambda found: found[0])[:WANTED]  # message matches first
     _, test, run, why = best[0]
     candidates = [found[1] for found in best]
-    return {"status": "reproduced", "reason": why, "test": test, "head_run": run, "candidates": candidates}
+    runs = [found[2] for found in best]
+    return {"status": "reproduced", "reason": why, "test": test, "head_run": run,
+            "candidates": candidates, "candidate_runs": runs}

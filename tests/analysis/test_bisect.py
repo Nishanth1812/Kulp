@@ -195,3 +195,24 @@ def test_unrelated_histories_give_none(broken_repo):
     other = commit(broken_repo.root, "ok\n")
     result = bisect(broken_repo.path, other, broken_repo.shas[-1], broken_repo.evaluate)
     assert result.culprit is None and "history" in result.reason and broken_repo.asked == []
+
+
+@pytest.mark.parametrize(
+    "runs, installs, why",
+    [
+        ([OK, FAIL], True, "flaky"),
+        ([OTHER], True, "did not fail the same way (failed AttributeError)"),
+        ([RunResult(outcome="timeout")], True, "did not fail the same way (timeout)"),
+        ([OK], False, "could not be installed"),
+    ],
+)
+def test_evaluate_says_why_it_skipped(state, runs, installs, why):
+    skips = []
+    assert make_evaluator(deps_with(runs, installs), state, skips)(state.head_sha) == "skip"
+    assert len(skips) == 1 and why in skips[0]
+
+
+def test_evaluate_notes_nothing_when_it_can_tell(state):
+    skips = []
+    make_evaluator(deps_with(), state, skips)(state.head_sha)
+    assert skips == []

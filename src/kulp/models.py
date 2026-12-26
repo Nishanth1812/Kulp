@@ -63,6 +63,14 @@ class ReproTest(BaseModel):
     code: str
 
 
+class Culprit(BaseModel):
+    """The commit that broke it."""
+
+    sha: str
+    subject: str
+    diff: str
+
+
 class RunState(BaseModel):
     """Everything known about one run. Each step reads it and fills in more."""
 
@@ -78,3 +86,6 @@ class RunState(BaseModel):
     test: ReproTest | None = None
     head_run: RunResult | None = None
     candidates: list[ReproTest] = []  # accepted tests, strongest evidence first
+    candidate_runs: list[RunResult] = []  # how each of them failed on HEAD
+    good_sha: str = ""  # a commit where the test passes
+    culprit: Culprit | None = None

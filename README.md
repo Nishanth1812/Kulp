@@ -1,6 +1,6 @@
 # Kulp
 
-Turns a GitHub issue about a Python project into a failing test. Finding the commit that broke it, proposing a fix and posting it after your approval are not built yet.
+Turns a GitHub issue about a Python project into a failing test, then finds the commit that broke it, or says it is not sure. Proposing a fix and posting it after your approval are not built yet.
 
 ## Setup
 
@@ -22,11 +22,11 @@ Add `--ref SHA` to reproduce against an older commit, for example one from befor
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Reproduced; the failing test is printed |
-| 2 | Could not reproduce |
+| 0 | The commit that broke it was found; it and the failing test are printed |
+| 2 | No answer: could not reproduce, or reproduced but not sure of the commit (the test is printed) |
 | 1 | Something went wrong; the message says what |
 
-A run can take several minutes and prints nothing until it ends.
+A run can take a long time and prints nothing until it ends. Finding the commit installs and tests many old commits, and each takes a minute or two on a laptop. Every one leaves a Docker image and a checkout behind.
 
 The issue text and parts of the project's code are sent to your model provider, and traces go to Langfuse if you set its keys. The project's code runs only inside Docker.
 

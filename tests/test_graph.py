@@ -5,8 +5,9 @@ import pytest
 from kulp import graph
 from kulp.config import Settings
 from kulp.deps import Deps
-from kulp.models import RunResult
-from tests.fixtures.fakes import FakeLLM, FakeSandbox, write_files
+from kulp.models import InstallResult, RunResult, Workspace
+from kulp.sandbox.client import SandboxError
+from tests.fixtures.fakes import FakeLLM, FakeSandbox, git, make_repo, write_files
 
 URL = "https://github.com/o/r/issues/7"
 MATCH = RunResult(outcome="failed", exception_type="ValueError", message="ValueError: invalid date string")
@@ -36,9 +37,11 @@ def fake_deps(tmp_path, runs=(MATCH,), installs=True, fetch_issue=lambda *args: 
     )
 
 
-def test_graph_reproduces(tmp_path, flushed):
+def test_graph_reproduces_and_goes_on_to_search(tmp_path, flushed):
+    # FakeSandbox has no history behind it, so the search cannot run; the test is kept all the same.
     state = graph.run(URL, fake_deps(tmp_path))
-    assert state.status == "reproduced" and "def test_kulp_issue" in state.test.code
+    assert state.status == "not_sure" and "the search failed" in state.reason
+    assert "def test_kulp_issue" in state.test.code
     assert state.report.exception_type == "ValueError" and state.head_sha == "abc123"
     assert flushed.called
 
@@ -56,7 +59,7 @@ def test_graph_reports_a_project_that_does_not_install(tmp_path, flushed):
 def test_the_given_commit_is_checked_out(tmp_path, flushed):
     deps = fake_deps(tmp_path)
     graph.run(URL, deps, ref="0ddba11")
-    assert deps.sandbox.checkouts == [("https://github.com/o/r", "0ddba11")]
+    assert deps.sandbox.checkouts[0] == ("https://github.com/o/r", "0ddba11")
 
 
 def test_every_run_has_its_own_id(tmp_path, flushed):
@@ -78,3 +81,115 @@ def test_trace_is_flushed_even_if_the_graph_cannot_be_built(tmp_path, monkeypatc
     with pytest.raises(RuntimeError, match="boom"):
         graph.run(URL, fake_deps(tmp_path))
     assert flushed.called
+
+
+class HistorySandbox:
+    """A sandbox over a real repository: a test fails where state.txt says "broken".
+
+    A test that mentions 'always' fails everywhere. `flaky` makes every second run pass.
+    """
+
+    def __init__(self, repo, flaky=False, uninstallable=(), dies=False):
+        self.repo, self.flaky, self.uninstallable, self.dies = repo, flaky, set(uninstallable), dies
+        self.runs, self.checkouts = 0, []
+
+    def checkout(self, repo_url, commit):
+        if self.dies and self.checkouts:
+            raise SandboxError("Docker is not running")
+        self.checkouts.append(commit)
+        sha = git(self.repo, "rev-parse", commit)
+        return Workspace(id=sha if len(self.checkouts) > 1 else "w1", path=str(self.repo), commit=sha)
+
+    def install(self, workspace_id, cap_date=None):
+        ok = workspace_id not in self.uninstallable
+        return InstallResult(ok=ok, log_tail="" if ok else "no matching distribution")
+
+    def run_test(self, workspace_id, path, code=None, timeout_s=300):
+        self.runs += 1
+        sha = "HEAD" if workspace_id == self.repo.name else workspace_id
+        broken = "always" in code or "broken" in git(self.repo, "show", f"{sha}:state.txt")
+        if not broken or (self.flaky and self.runs % 2 == 0):
+            return RunResult(outcome="passed")
+        return MATCH
+
+
+ALWAYS = "```python\nfrom pkg import parse\nparse('always')\n```"
+
+
+@pytest.fixture
+def history(tmp_path, monkeypatch):
+    """Four commits a year apart, the third breaks it; a release on each of the first two."""
+    repo, shas = tmp_path / "repo", []
+    for number, state in enumerate(["ok", "ok", "broken", "broken"]):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"{2020 + number}-01-01T00:00:00+00:00")
+        files = {"pkg/__init__.py": "def parse(text):\n    return 1\n", "state.txt": f"{state}\n", f"n{number}": "x"}
+        if not shas:
+            _, shas = make_repo(repo, [files])
+        else:
+            write_files(repo, files)
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", f"change {number}")
+            shas.append(git(repo, "rev-parse", "HEAD"))
+    git(repo, "tag", "v1.0", shas[0])
+    git(repo, "tag", "v1.1", shas[1])
+    return repo, shas
+
+
+def history_deps(history, body=ISSUE["body"], **sandbox):
+    repo, _ = history
+    issue = {**ISSUE, "body": body}
+    return Deps(
+        llm=FakeLLM([SUMMARY]),  # one answer only: nothing after intake may ask the model
+        sandbox=HistorySandbox(repo, **sandbox),
+        settings=Settings(provider="groq", model="m", llm_api_key="k"),
+        fetch_issue=lambda *args: issue,
+    )
+
+
+def test_full_path_finds_culprit(history, flushed):
+    repo, shas = history
+    deps = history_deps(history)
+    state = graph.run(URL, deps)
+    assert (state.status, state.good_sha) == ("culprit_found", shas[1])
+    assert (state.culprit.sha, state.culprit.subject) == (shas[2], "change 2")
+    assert "+broken" in state.culprit.diff
+    assert deps.llm.calls == 1
+
+
+def test_not_reproduced_never_bisects(history, flushed):
+    repo, shas = history
+    git(repo, "switch", "--detach", shas[1])  # HEAD without the bug
+    deps = history_deps(history)
+    deps.llm.replies += ["no code"] * 16
+    state = graph.run(URL, deps)
+    assert state.status == "not_reproduced" and state.culprit is None
+    assert len(deps.sandbox.checkouts) == 1
+
+
+def test_flaky_on_head_is_not_sure(history, flushed):
+    state = graph.run(URL, history_deps(history, flaky=True))
+    assert state.status == "not_sure" and "flaky" in state.reason and state.good_sha == ""
+    assert state.culprit is None and state.test is not None
+
+
+def test_next_candidate_is_tried_when_first_has_no_good_point(history, flushed):
+    state = graph.run(URL, history_deps(history, body=f"{ALWAYS}\n{ISSUE['body']}"))
+    assert state.status == "culprit_found" and len(state.candidates) == 2
+    assert state.test == state.candidates[1] and state.head_run == state.candidate_runs[1]
+
+
+def test_the_reason_is_the_first_candidates(history, flushed):
+    state = graph.run(URL, history_deps(history, body=f"{ALWAYS}\nValueError: invalid date string"))
+    assert state.status == "not_sure" and "no release where the test passes" in state.reason
+
+
+def test_not_sure_says_when_old_commits_would_not_install(history, flushed):
+    repo, shas = history
+    state = graph.run(URL, history_deps(history, uninstallable=shas[:2]))
+    assert state.status == "not_sure" and "2 of the commits tried could not be installed" in state.reason
+
+
+def test_a_search_that_crashes_keeps_the_reproduction(history, flushed):
+    state = graph.run(URL, history_deps(history, dies=True))
+    assert state.status == "not_sure" and "Docker is not running" in state.reason
+    assert state.test is not None

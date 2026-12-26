@@ -1,0 +1,50 @@
+"""Third step: name the commit that broke it, or say why not. No model is asked."""
+
+from collections.abc import Callable
+
+from kulp.analysis.bisect import NOT_INSTALLED, bisect, make_evaluator
+from kulp.analysis.confirm import confirm
+from kulp.analysis.good_point import find_good
+from kulp.deps import Deps
+from kulp.models import Culprit, RunState
+from kulp.services.gitrepo import diff, subject
+
+
+def _search(state: RunState, evaluate: Callable, skips: list[str]) -> tuple[str, str, str]:
+    """(a good commit, the culprit, "") or ("", "", why not)."""
+    # HEAD again, built as of its own date: this is also what catches a flaky test.
+    if (verdict := evaluate(state.head_sha)) != "bad":
+        why = skips[-1] if verdict == "skip" else "the test passes"
+        return "", "", f"on HEAD, with the packages of its date, {why}"
+    good = find_good(state.repo_dir, state.head_sha, state.report.worked_in, evaluate)
+    if good is None:
+        return "", "", "found no release where the test passes"
+    found = bisect(state.repo_dir, good, state.head_sha, evaluate)
+    if found.culprit is None:
+        return "", "", found.reason
+    ok, why = confirm(state.repo_dir, state.head_sha, found.culprit, evaluate)
+    return (good, found.culprit, "") if ok else ("", "", why)
+
+
+def find_culprit(state: RunState, deps: Deps) -> dict:
+    first_reason = ""
+    # shortcut: no cross-check between candidates, add one if Phase 5 shows wrong culprits from bad tests
+    for test, head_run in zip(state.candidates, state.candidate_runs, strict=True):
+        skips: list[str] = []
+        candidate = state.model_copy(update={"test": test, "head_run": head_run})
+        try:
+            good, sha, reason = _search(state, make_evaluator(deps, candidate, skips), skips)
+            if sha:
+                culprit = Culprit(sha=sha, subject=subject(state.repo_dir, sha), diff=diff(state.repo_dir, sha))
+                return {
+                    "status": "culprit_found",
+                    "reason": "the test fails at this commit, passes just before it and passes with it undone",
+                    "culprit": culprit, "good_sha": good, "test": test, "head_run": head_run,
+                }  # fmt: skip
+        except Exception as error:  # the bug is already reproduced; a crash here must not lose that
+            reason = f"the search failed: {type(error).__name__}: {error}"
+        uninstalled = sum(skip.startswith(NOT_INSTALLED) for skip in skips)
+        if uninstalled and NOT_INSTALLED not in reason:
+            reason += f" ({uninstalled} of the commits tried could not be installed)"
+        first_reason = first_reason or reason
+    return {"status": "not_sure", "reason": first_reason}
