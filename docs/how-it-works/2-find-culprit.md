@@ -2,7 +2,7 @@
 
 **Goal:** name the commit that broke it, or say "not sure".
 
-**Built so far:** the questions about git history, and installing an old commit (Task 1 of 7, and part of Task 2). Nothing uses them yet.
+**Built so far:** the questions about git history, and installing an old commit, and the good/bad/skip answer for one commit (Tasks 1–2 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
 
 ## The idea
 
@@ -56,6 +56,24 @@ flowchart LR
 **What a real run showed.** click 7.1.2 (April 2020) installed on Python 3.8 with `setuptools` 46.1.3 and pytest 5.4.1, and its own 278 tests passed. more-itertools 8.12 (November 2021) installed on Python 3.9, and 530 passed. The build tools were old too, so no extra constraint was needed.
 
 **Checking out old commits.** The search checks out from the folder Phase 1 made, not from GitHub (`checkout` clones a folder directly). That folder also holds the temporary revert commit, which GitHub has never seen.
+
+## Good, bad or skip
+
+`make_evaluator` in [analysis/bisect.py](../../src/kulp/analysis/bisect.py) builds the one question the whole search asks: `evaluate(commit)`. It checks the commit out, installs it as of its date, and runs the test up to `repeats` times (3).
+
+| Runs | Answer |
+|---|---|
+| All pass | good |
+| All fail with the same error type as on HEAD | bad |
+| Anything else: mixed, another error, a timeout, or it would not install | skip |
+
+It stops as soon as the answer must be "skip". **"Skip" is what keeps the search honest:** an old commit where the feature did not exist yet fails with a different error, and counting that as "bad" would blame the wrong commit.
+
+**Limit.** Only the error *type* is compared, so two different `AssertionError`s look the same.
+
+**What a real run showed.** For more-itertools issue 1192, `evaluate` answered "bad" for the buggy commit and for release 8.12.0 alike: that bug is as old as the feature. It took 105 and 44 seconds, so a search of a dozen checks takes many minutes.
+
+**Disk.** Every check leaves a checkout in the work folder and a Docker image. Nothing removes them yet.
 
 ## Problems we hit
 
