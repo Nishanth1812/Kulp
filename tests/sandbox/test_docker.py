@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -309,3 +310,126 @@ def test_env_key_ignores_order_and_comments():
     assert docker.env_key("3.9", "a==1\nb==2\n") == docker.env_key("3.9", "# via x\nb==2\n    # via a\n\na==1\n")
     assert docker.env_key("3.9", "a==1") != docker.env_key("3.10", "a==1")
     assert docker.env_key("3.9", "a==1") != docker.env_key("3.9", "a==2")
+
+
+class DatedDocker(FakeDocker):
+    """Also answers the package list step with `pins`, and says whether the environment exists."""
+
+    def __init__(self, pins="six==1.16.0\n", cached=False, **kwargs):
+        super().__init__(**kwargs)
+        self.pins, self.cached, self.pinned_files = pins, cached, []
+
+    def __call__(self, argv, **kwargs):
+        done = super().__call__(argv, **kwargs)
+        if argv[1] == "image" and not self.cached:
+            return subprocess.CompletedProcess(argv, 1, b"", b"No such image")
+        if argv[1] == "cp" and argv[-1].endswith(":/tmp/pins.txt"):
+            self.pinned_files.append(Path(argv[2]).read_text(encoding="utf-8"))
+        if argv[1] == "start" and len(self.creates()) == 1:
+            return subprocess.CompletedProcess(argv, 0, f"{self.creates()[0][-1]}\n{self.pins}".encode(), b"")
+        return done
+
+    def creates(self):
+        return [argv for argv, _ in self.calls if argv[1] == "create"]
+
+
+DATE = "2022-01-15T00:00:00Z"
+
+
+def test_dated_install_lists_packages_builds_the_environment_then_adds_the_project(tmp_path):
+    workspace(tmp_path, '[dependency-groups]\ntests = ["pytest"]\n')
+    docker = DatedDocker()
+    result = install("w1", tmp_path, DATE, run=docker)
+    assert (result.ok, result.cache_key) == (True, "kulp-ws:w1")
+    listing, env, source = docker.creates()
+    script = listing[listing.index("-c") + 1]
+    assert "--python 3.9" in script and f"--exclude-newer {DATE}" in script
+    assert "--group /src/pyproject.toml:tests" in script and "/src[test,tests,testing,dev]" in script
+    assert docker.pinned_files == ["six==1.16.0\n"]
+    assert f"--exclude-newer {DATE}" in env[-1] and "-r /tmp/pins.txt" in env[-1]
+    assert "--no-deps" in source[-1] and f"--exclude-newer {DATE}" in source[-1]
+    assert next(part for part in source if part.startswith("kulp-env:"))
+
+
+def test_dated_install_falls_back_to_a_plain_install(tmp_path):
+    # setuptools from before August 2022 cannot install a project in place.
+    workspace(tmp_path)
+    docker = DatedDocker()
+    install("w1", tmp_path, DATE, run=docker)
+    command = docker.creates()[-1][-1]
+    editable, plain = command.split(" || ")
+    assert editable.endswith("-e /src") and plain.strip().endswith(" /src") and " -e " not in plain
+    assert f"--exclude-newer {DATE}" in plain and "--no-deps" in plain
+
+
+def test_the_shared_environment_never_sees_the_project(tmp_path):
+    workspace(tmp_path)
+    docker = DatedDocker()
+    install("w1", tmp_path, DATE, run=docker)
+    copied = [argv[2] for argv, _ in docker.calls if argv[1] == "cp"]
+    assert [source.endswith("w1/.") or source.endswith("w1\\/.") for source in copied] == [True, False, True]
+    for argv in docker.creates():
+        assert not {"-e", "-v", "--env", "--volume", "--mount", "--privileged"} & set(argv[: argv.index("-c")])
+
+
+def test_an_environment_built_before_is_used_again(tmp_path):
+    workspace(tmp_path)
+    docker = DatedDocker(cached=True)
+    assert install("w1", tmp_path, DATE, run=docker).ok
+    assert len(docker.creates()) == 2 and docker.pinned_files == []
+
+
+def test_dated_install_reads_what_python_the_project_needs(tmp_path):
+    workspace(tmp_path, '[project]\nrequires-python = ">=3.11"\n')
+    docker = DatedDocker()
+    install("w1", tmp_path, DATE, run=docker)
+    assert all("--python 3.11" in argv[argv.index("-c") + 1] for argv in docker.creates()[:2])
+
+
+@pytest.mark.parametrize("pyproject", ["project = 1", "[project]\nrequires-python = 3", "not = valid = toml"])
+def test_dated_install_survives_a_strange_pyproject(tmp_path, pyproject):
+    workspace(tmp_path, pyproject)
+    assert install("w1", tmp_path, DATE, run=DatedDocker()).ok
+
+
+def test_the_project_itself_is_left_out_of_the_package_list(tmp_path):
+    workspace(tmp_path)
+    own = "-e file:///src\n/src[dev,test]\n./src\nmylib @ file:///src\n    # via -r reqs.in\n"
+    marked = 'colorama==0.4.6 ; sys_platform == "win32"\n'
+    docker = DatedDocker(pins=own + "six==1.16.0\n" + marked)
+    assert install("w1", tmp_path, DATE, run=docker).ok
+    assert docker.pinned_files == ["six==1.16.0\n" + marked]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["--index-url https://evil.example/simple", "pkg @ https://evil.example/pkg.whl", "six==1.16.0 \\", "-r /x", "six"],
+)
+def test_a_package_list_with_anything_but_exact_versions_is_refused(tmp_path, line):
+    workspace(tmp_path)
+    docker = DatedDocker(pins=f"six==1.16.0\n{line}\n")
+    result = install("w1", tmp_path, DATE, run=docker)
+    assert not result.ok and "package list" in result.log_tail
+    assert len(docker.creates()) == 1
+
+
+@pytest.mark.parametrize("cap_date", ["", "yesterday", "2022-01-15T00:00:00Z; rm -rf /", "2022-01-15"])
+def test_dated_install_refuses_a_date_it_did_not_write(tmp_path, cap_date):
+    workspace(tmp_path)
+    with pytest.raises(ValueError, match="date"):
+        install("w1", tmp_path, cap_date, run=DatedDocker())
+
+
+@pytest.mark.parametrize("step", ["create", "cp", "start", "commit"])
+def test_dated_install_failure_is_reported_and_cleaned_up(tmp_path, step):
+    workspace(tmp_path)
+    docker = DatedDocker(fail=step)
+    result = install("w1", tmp_path, DATE, run=docker)
+    assert not result.ok and "it broke" in result.log_tail
+    assert docker.steps()[-1] == "rm"
+
+
+def test_dated_install_without_a_package_list_fails(tmp_path):
+    workspace(tmp_path)
+    result = install("w1", tmp_path, DATE, run=FakeDocker())  # prints nothing
+    assert not result.ok and "package list" in result.log_tail

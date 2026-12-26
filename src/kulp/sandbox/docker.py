@@ -8,6 +8,7 @@ has no network while tests run.
 import hashlib
 import re
 import subprocess
+import tempfile
 import tomllib
 import uuid
 import xml.etree.ElementTree as ET
@@ -27,6 +28,10 @@ LIMITS = [
 INSTALL_TIMEOUT_S = 900
 MAX_PYPROJECT_BYTES = 1_000_000
 TEST_GROUPS = ("test", "tests", "testing", "dev")
+# A line of a package list that names the checkout itself, and one that pins an exact version.
+OWN_PROJECT = re.compile(r"(-e )?([\w.-]+(\[[^\]]*\])? @ )?(file://)?\.?/src(\[[^\]]*\])?")
+PINNED = re.compile(r"[A-Za-z0-9][\w.-]*(\[[\w.,-]+\])?==[\w.+!-]+(\s*;[^\\]*)?")
+PIP = "uv pip install --python /env/bin/python"
 # When each CPython came out, newest first. No 3.14: this uv can only fetch a beta of it.
 PYTHONS = {
     "3.13": date(2024, 10, 7),
@@ -113,55 +118,151 @@ def env_key(python: str, pins: str) -> str:
     return hashlib.sha256("\n".join([IMAGE, python, *lines]).encode()).hexdigest()
 
 
-def _install_script(path: Path) -> str:
+def _pyproject(path: Path) -> dict:
+    """The project's pyproject.toml, or nothing if there is none we can safely read."""
     file = path / "pyproject.toml"
-    project = {}
     try:
         # The repository is a stranger's: do not follow a link out of it, or read something huge.
         if file.resolve().is_relative_to(path.resolve()) and file.stat().st_size <= MAX_PYPROJECT_BYTES:
-            project = tomllib.loads(file.read_text(encoding="utf-8"))
+            return tomllib.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError):  # no pyproject, or one we cannot read: uv will say what is wrong
         pass
+    return {}
+
+
+def _group_flags(project: dict) -> str:
+    # Extras are covered by the brackets after /src; dependency groups have to be asked for by name.
     declared = project.get("dependency-groups")
     declared = declared if isinstance(declared, dict) else {}
-    # Extras are covered by the brackets below; dependency groups have to be asked for by name.
-    groups = "".join(
-        f" --group /src/pyproject.toml:{name}" for name in TEST_GROUPS if name in declared
-    )
-    pip = "uv pip install --python /env/bin/python"
+    return "".join(f" --group /src/pyproject.toml:{name}" for name in TEST_GROUPS if name in declared)
+
+
+def _install_script(path: Path) -> str:
     return f"""set -e
 uv venv /env --python 3.12
-{pip} -e '/src[{",".join(TEST_GROUPS)}]' pytest{groups}
+{PIP} -e '/src[{",".join(TEST_GROUPS)}]' pytest{_group_flags(_pyproject(path))}
 for f in /src/requirements*test*.txt /src/requirements-dev.txt; do
-  if [ -f "$f" ]; then {pip} -r "$f"; fi
+  if [ -f "$f" ]; then {PIP} -r "$f"; fi
 done
 """
 
 
-def install(workspace_id: str, workdir: Path, run: Callable = subprocess.run) -> InstallResult:
-    """Install the checkout in a container and keep the result as an image."""
-    path = workdir / "ws" / _checked_id(workspace_id)
-    if not path.is_dir():
-        raise ValueError(f"No checkout for workspace {workspace_id!r}")
+def _list_script(python: str, cap_date: str, groups: str) -> str:
+    """Print the marker given as $1, then every package the project and its tests need."""
+    return f"""set -e
+uv venv /env --python {python}
+cd /tmp
+printf '%s\\n' '/src[{",".join(TEST_GROUPS)}]' pytest > wanted.in
+for f in /src/requirements*test*.txt /src/requirements-dev.txt; do
+  if [ -f "$f" ]; then echo "-r $f" >> wanted.in; fi
+done
+uv pip compile --python /env/bin/python --exclude-newer {cap_date}{groups} -o pins.txt wanted.in >&2
+echo "$1"
+cat pins.txt
+"""
+
+
+def _checked_pins(listing: str) -> str | None:
+    """The list without the project itself, or None if it asks for anything but exact versions.
+
+    The project's own code ran while the list was made, so it could have written anything here,
+    and the environment built from it is shared with later commits.
+    """
+    kept = []
+    for line in listing.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or OWN_PROJECT.fullmatch(line):
+            continue
+        if not PINNED.fullmatch(line):
+            return None
+        kept.append(line)
+    return "".join(f"{line}\n" for line in kept) or None
+
+
+def _container(
+    run: Callable, base: str, script: str, copy: tuple[str, str], save: str | None, *args: str
+) -> tuple[bool, str]:
+    """Copy files into a new container and run `script` there, keeping the result as image `save`.
+
+    Gives (True, what the script printed) or (False, the end of the log).
+    """
     name = f"kulp-install-{uuid.uuid4().hex}"
-    image = f"kulp-ws:{workspace_id}"
+    source, target = copy
     steps = [
-        ["docker", "create", "--name", name, *LIMITS, "-w", "/src", IMAGE, "sh", "-c", _install_script(path)],
-        ["docker", "cp", f"{path}/.", f"{name}:/src"],
+        ["docker", "create", "--name", name, *LIMITS, "-w", "/src", base, "sh", "-c", script, *(["sh", *args] if args else [])],
+        ["docker", "cp", source, f"{name}:{target}"],
         ["docker", "start", "-a", name],
-        ["docker", "commit", name, image],
+        *([["docker", "commit", name, save]] if save else []),
     ]
+    printed = ""
     try:
         for argv in steps:
             code, out, err = _call(run, argv, timeout=INSTALL_TIMEOUT_S)
             if code:
-                return InstallResult(ok=False, log_tail=(out + err)[-4000:])
-        return InstallResult(ok=True, cache_key=image)
+                return False, (out + err)[-4000:]
+            if argv[1] == "start":
+                printed = out
+        return True, printed
     except subprocess.TimeoutExpired:
         _call(run, ["docker", "kill", name])  # stopping our command does not stop the container
-        return InstallResult(ok=False, log_tail=f"Install timed out after {INSTALL_TIMEOUT_S} seconds")
+        return False, f"Install timed out after {INSTALL_TIMEOUT_S} seconds"
     finally:
         _call(run, ["docker", "rm", "-f", name])
+
+
+def _install_as_of(run: Callable, path: Path, image: str, cap_date: str) -> InstallResult:
+    """Install with no package newer than `cap_date`, reusing an environment with the same packages."""
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", cap_date):
+        raise ValueError(f"Not a date: {cap_date!r}")
+    project = _pyproject(path)
+    table = project.get("project")
+    requires = table.get("requires-python") if isinstance(table, dict) else None
+    python = pick_python(requires if isinstance(requires, str) else None, cap_date)
+    cap = f"--exclude-newer {cap_date}"
+    source = (f"{path}/.", "/src")
+
+    marker = f"pins-{uuid.uuid4().hex}"
+    script = _list_script(python, cap_date, _group_flags(project))
+    ok, out = _container(run, IMAGE, script, source, None, marker)
+    if not ok:
+        return InstallResult(ok=False, log_tail=out)
+    _, found, listing = out.rpartition(f"{marker}\n")
+    pins = _checked_pins(listing) if found else None
+    if pins is None:
+        return InstallResult(ok=False, log_tail=f"Could not use the package list: {listing[-2000:]}")
+
+    # Built from the list alone, without the project, so no commit can leave anything in it.
+    environment = f"kulp-env:{env_key(python, pins)[:16]}"
+    if _call(run, ["docker", "image", "inspect", environment], timeout=60)[0]:
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "pins.txt"
+            file.write_text(pins, encoding="utf-8", newline="\n")
+            script = f"set -e\nuv venv /env --python {python}\n{PIP} {cap} -r /tmp/pins.txt\n"
+            ok, out = _container(run, IMAGE, script, (str(file), "/tmp/pins.txt"), environment)
+        if not ok:
+            return InstallResult(ok=False, log_tail=out)
+
+    add = f"{PIP} --no-deps {cap}"
+    # In place where the build tools of that day can; setuptools before August 2022 cannot.
+    ok, out = _container(run, environment, f"{add} -e /src || {add} /src\n", source, image)
+    return InstallResult(ok=ok, cache_key=image if ok else None, log_tail="" if ok else out)
+
+
+def install(
+    workspace_id: str, workdir: Path, cap_date: str | None = None, run: Callable = subprocess.run
+) -> InstallResult:
+    """Install the checkout in a container and keep the result as an image.
+
+    With `cap_date`, install as it would have been done on that day.
+    """
+    path = workdir / "ws" / _checked_id(workspace_id)
+    if not path.is_dir():
+        raise ValueError(f"No checkout for workspace {workspace_id!r}")
+    image = f"kulp-ws:{workspace_id}"
+    if cap_date is not None:
+        return _install_as_of(run, path, image, cap_date)
+    ok, out = _container(run, IMAGE, _install_script(path), (f"{path}/.", "/src"), image)
+    return InstallResult(ok=ok, cache_key=image if ok else None, log_tail="" if ok else out)
 
 
 def run_test(

@@ -2,7 +2,7 @@
 
 **Goal:** name the commit that broke it, or say "not sure".
 
-**Built so far:** the questions about git history (Task 1 of 7). Nothing uses them yet.
+**Built so far:** the questions about git history, and installing an old commit (Task 1 of 7, and part of Task 2). Nothing uses them yet.
 
 ## The idea
 
@@ -32,3 +32,29 @@ Choices worth knowing:
 - `revert_on` works in a temporary second checkout (a git *worktree*), so the main one never changes. The result is kept on a branch named `kulp-revert`, so a later copy of the repository still has it.
 
 **The repository is a stranger's, and this code runs on your machine, not in Docker.** Git can run scripts called *hooks* at points such as checkout and commit. Some machines are set up to take hooks from a folder inside the project, which would let the project run code on your computer. Every call here switches hooks off.
+
+## Installing an old commit
+
+A 2020 commit installed with today's libraries can fail for reasons that have nothing to do with the bug, and the search would blame the wrong commit. So `install` in [sandbox/docker.py](../../src/kulp/sandbox/docker.py) takes a date, and nothing newer than that date is used.
+
+```mermaid
+flowchart LR
+    A[Choose a Python] --> B[List exact versions as of the date]
+    B --> C{Same list built before?}
+    C -->|no| D[Build the environment from the list]
+    C -->|yes| E[Add the project on top]
+    D --> E
+```
+
+1. **Python.** The newest one the project allows that was at least 180 days old on the commit's date (`pick_python`).
+2. **List.** `uv pip compile --exclude-newer <date>` writes down every package and its exact version.
+3. **Environment.** Installing packages is the slow part, so the result is kept as an image named after the list (`env_key`). Commits that need the same packages share it.
+4. **Project.** Added on top, without dependencies.
+
+**Why the environment is built without the project.** Listing the packages runs the project's own setup code, so that code could write anything into the list. Kulp accepts only lines like `six==1.14.0`, and builds the shared environment from those lines alone. A project cannot leave files behind for a later commit to pick up.
+
+**What a real run showed.** click 7.1.2 (April 2020) installed on Python 3.8 with `setuptools` 46.1.3 and pytest 5.4.1, and its own 278 tests passed. more-itertools 8.12 (November 2021) installed on Python 3.9, and 530 passed. The build tools were old too, so no extra constraint was needed.
+
+## Problems we hit
+
+**Old build tools cannot install in place.** The first real run failed on both projects with `no attribute 'build_editable'`. An "editable" install, which points at the source instead of copying it, needs `setuptools` from August 2022 or later. Kulp now tries it and falls back to a plain install.
