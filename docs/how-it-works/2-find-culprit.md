@@ -55,6 +55,10 @@ flowchart LR
 
 **What a real run showed.** click 7.1.2 (April 2020) installed on Python 3.8 with `setuptools` 46.1.3 and pytest 5.4.1, and its own 278 tests passed. more-itertools 8.12 (November 2021) installed on Python 3.9, and 530 passed. The build tools were old too, so no extra constraint was needed.
 
+**Checking out old commits.** The search checks out from the folder Phase 1 made, not from GitHub (`checkout` clones a folder directly). That folder also holds the temporary revert commit, which GitHub has never seen.
+
 ## Problems we hit
+
+**Phase 1 ran a project's hooks.** While writing the git helpers we found that checking out a project could run the project's own scripts on your machine, outside Docker, on machines set up to take hooks from a project folder. A test reproduces it; `GIT_SETTINGS` now switches hooks off for every git command.
 
 **Old build tools cannot install in place.** The first real run failed on both projects with `no attribute 'build_editable'`. An "editable" install, which points at the source instead of copying it, needs `setuptools` from August 2022 or later. Kulp now tries it and falls back to a plain install.

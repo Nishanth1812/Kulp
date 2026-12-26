@@ -82,19 +82,25 @@ def _checked_id(workspace_id: str) -> str:
 
 
 def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subprocess.run) -> Workspace:
-    """Put one commit of a repository in its own folder, through a local mirror."""
+    """Put one commit of a repository in its own folder.
+
+    A repository on the internet is kept in a local mirror. A folder is cloned as it is,
+    so commits that exist only there can be checked out.
+    """
     if repo_url.startswith("-") or not re.fullmatch(r"\w[\w./~^-]*", commit):
         raise ValueError(f"Not a repository and commit: {repo_url!r} {commit!r}")
-    mirror = workdir / "mirrors" / hashlib.sha256(repo_url.encode()).hexdigest()[:16]
-    if not mirror.exists():
-        _git(run, "clone", "--mirror", "--", repo_url, str(mirror))
-    elif not re.fullmatch(r"[0-9a-f]{40}", commit) or _call(
-        run, ["git", "-C", str(mirror), "cat-file", "-e", commit]
-    )[0]:  # a name such as HEAD may have moved, and a missing commit may be new
-        _git(run, "-C", str(mirror), "remote", "update", "--prune")
+    source = Path(repo_url)
+    if not source.is_dir():
+        source = workdir / "mirrors" / hashlib.sha256(repo_url.encode()).hexdigest()[:16]
+        if not source.exists():
+            _git(run, "clone", "--mirror", "--", repo_url, str(source))
+        elif not re.fullmatch(r"[0-9a-f]{40}", commit) or _call(
+            run, ["git", "-C", str(source), "cat-file", "-e", commit]
+        )[0]:  # a name such as HEAD may have moved, and a missing commit may be new
+            _git(run, "-C", str(source), "remote", "update", "--prune")
     workspace_id = uuid.uuid4().hex[:12]
     path = workdir / "ws" / workspace_id
-    _git(run, "clone", "--local", "--", str(mirror), str(path))
+    _git(run, "clone", "--local", "--", str(source), str(path))
     _git(run, "-C", str(path), "checkout", "--detach", commit)
     _git(run, "-C", str(path), "remote", "remove", "origin")  # its address is a folder on this machine
     return Workspace(id=workspace_id, path=str(path), commit=_git(run, "-C", str(path), "rev-parse", "HEAD"))

@@ -433,3 +433,18 @@ def test_dated_install_without_a_package_list_fails(tmp_path):
     workspace(tmp_path)
     result = install("w1", tmp_path, DATE, run=FakeDocker())  # prints nothing
     assert not result.ok and "package list" in result.log_tail
+
+
+def test_a_folder_is_cloned_directly_with_every_commit_in_it(tmp_path):
+    repo, shas = make_repo(tmp_path / "repo", [{"a.txt": "1\n"}, {"a.txt": "2\n"}])
+    git(repo, "branch", "kulp-revert", "HEAD")
+    git(repo, "switch", "--detach", shas[0])
+    write_files(repo, {"b.txt": "3\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "only on a branch")
+    git(repo, "branch", "-f", "kulp-revert", "HEAD")
+    only_on_branch = git(repo, "rev-parse", "HEAD")
+    git(repo, "switch", "--detach", shas[1])
+    workspace_ = checkout(str(repo), only_on_branch, tmp_path / "work")
+    assert workspace_.commit == only_on_branch
+    assert not (tmp_path / "work" / "mirrors").exists()
