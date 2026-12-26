@@ -3,11 +3,19 @@
 from collections.abc import Callable
 from typing import Literal
 
+from pydantic import BaseModel
+
 from kulp.deps import Deps
 from kulp.models import RunResult, RunState
-from kulp.services.gitrepo import commit_date
+from kulp.services.gitrepo import bisect_command, commit_date, full_sha, merge_base
 
 Verdict = Literal["good", "bad", "skip"]
+
+
+class BisectResult(BaseModel):
+    culprit: str | None  # the first bad commit, or None with a reason
+    reason: str = ""
+    steps: list[tuple[str, Verdict]] = []  # every commit checked, in order
 
 
 def classify(runs: list[RunResult], exception_type: str | None) -> Verdict:
@@ -36,3 +44,39 @@ def make_evaluator(deps: Deps, state: RunState) -> Callable[..., Verdict]:
         return classify(runs, expected)
 
     return evaluate
+
+
+def bisect(repo_dir: str, good: str, bad: str, evaluate: Callable, max_steps: int = 40) -> BisectResult:
+    """The first bad commit between `good` and `bad`, found by halving. The checkout is not moved."""
+    good, bad = full_sha(repo_dir, good), full_sha(repo_dir, bad)
+    steps: list[tuple[str, Verdict]] = []
+
+    def check(sha: str) -> Verdict:
+        steps.append((sha, evaluate(sha)))
+        return steps[-1][1]
+
+    def unsure(reason: str) -> BisectResult:
+        return BisectResult(culprit=None, reason=reason, steps=steps)
+
+    try:
+        base = merge_base(repo_dir, good, bad)
+    except RuntimeError:
+        return unsure("the good release shares no history with this code")
+    if base != good:  # the release is on its own branch: search from where that branch left
+        if (verdict := check(base)) != "good":
+            return unsure(f'where the good release branched off is "{verdict}", not "good"')
+        good = base
+
+    try:
+        printed = bisect_command(repo_dir, "start", "--no-checkout", bad, good)
+        while True:
+            if "is the first bad commit" in printed:
+                return BisectResult(culprit=full_sha(repo_dir, "refs/bisect/bad"), steps=steps)
+            if "only 'skip'ped commits left" in printed:
+                return unsure("the commits around the change were skipped, so it cannot be told which one it is")
+            if len(steps) >= max_steps:
+                return unsure(f"gave up after {max_steps} checks")
+            sha = full_sha(repo_dir, "BISECT_HEAD")
+            printed = bisect_command(repo_dir, check(sha), sha)
+    finally:
+        bisect_command(repo_dir, "reset")

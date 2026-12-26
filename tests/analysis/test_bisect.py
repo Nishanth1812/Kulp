@@ -1,10 +1,12 @@
+from types import SimpleNamespace
+
 import pytest
 
-from kulp.analysis.bisect import classify, make_evaluator
+from kulp.analysis.bisect import bisect, classify, make_evaluator
 from kulp.config import Settings
 from kulp.deps import Deps
 from kulp.models import ReproTest, RunResult, RunState
-from tests.fixtures.fakes import FakeLLM, FakeSandbox, make_repo
+from tests.fixtures.fakes import FakeLLM, FakeSandbox, git, make_repo, write_files
 
 FAIL = RunResult(outcome="failed", exception_type="ValueError")
 OK = RunResult(outcome="passed")
@@ -67,3 +69,129 @@ def test_evaluate_skips_when_install_fails(state):
     deps = deps_with(installs=False)
     assert make_evaluator(deps, state)(state.head_sha) == "skip"
     assert deps.sandbox.run_count == 0
+
+
+def commit(root, state_text, message="c"):
+    write_files(root, {"state.txt": state_text})
+    git(root, "add", "-A")
+    git(root, "commit", "--allow-empty", "-m", message)
+    return git(root, "rev-parse", "HEAD")
+
+
+class History(SimpleNamespace):
+    """A repository where the bug is "state.txt says broken". `skip` holds commits that cannot be checked."""
+
+    def evaluate(self, sha):
+        self.asked.append(sha)
+        if sha in self.skip:
+            return "skip"
+        return "bad" if "broken" in git(self.root, "show", f"{sha}:state.txt") else "good"
+
+
+def history(root, shas, **extra):
+    return History(root=root, path=str(root), shas=shas, asked=[], skip=set(), **extra)
+
+
+@pytest.fixture
+def broken_repo(tmp_path):
+    """Ten commits; the sixth breaks it."""
+    files = [{"state.txt": f"{'ok' if n < 5 else 'broken'} {n}\n"} for n in range(10)]
+    return history(*make_repo(tmp_path / "repo", files))
+
+
+def run(repo, **options):
+    return bisect(repo.path, repo.shas[0], repo.shas[-1], repo.evaluate, **options)
+
+
+def untouched(repo):
+    assert git(repo.root, "rev-parse", "HEAD") == repo.shas[-1]
+    assert git(repo.root, "status", "--porcelain") == ""
+    assert git(repo.root, "for-each-ref", "refs/bisect") == ""
+    return True
+
+
+def test_finds_breaking_commit(broken_repo):
+    result = run(broken_repo)
+    assert (result.culprit, result.reason) == (broken_repo.shas[5], "")
+    assert [sha for sha, _ in result.steps] == broken_repo.asked and len(broken_repo.asked) <= 4
+    assert untouched(broken_repo)
+
+
+def test_a_culprit_right_after_the_good_commit_needs_no_check(broken_repo):
+    result = bisect(broken_repo.path, broken_repo.shas[4], broken_repo.shas[5], broken_repo.evaluate)
+    assert result.culprit == broken_repo.shas[5] and broken_repo.asked == []
+
+
+def test_skip_next_to_culprit_gives_none(broken_repo):
+    broken_repo.skip.add(broken_repo.shas[4])
+    result = run(broken_repo)
+    assert result.culprit is None and "skipped" in result.reason
+    assert untouched(broken_repo)
+
+
+def test_skip_away_from_the_culprit_does_not_matter(broken_repo):
+    broken_repo.skip.add(broken_repo.shas[2])
+    assert run(broken_repo).culprit == broken_repo.shas[5]
+
+
+def test_max_steps_gives_none(broken_repo):
+    result = run(broken_repo, max_steps=1)
+    assert result.culprit is None and "gave up" in result.reason and len(result.steps) == 1
+    assert untouched(broken_repo)
+
+
+def test_repo_is_reset_afterwards_even_when_a_check_fails(broken_repo):
+    def fail(sha):
+        raise OSError("docker is gone")
+
+    with pytest.raises(OSError):
+        bisect(broken_repo.path, broken_repo.shas[0], broken_repo.shas[-1], fail)
+    assert untouched(broken_repo)
+
+
+def branched(tmp_path, broken_from):
+    """c0 c1 c2, a release branch off c2, then c3 c4 c5 on the main line; broken from `broken_from` on."""
+    state = lambda n: f"{'broken' if n >= broken_from else 'ok'} {n}\n"
+    root, shas = make_repo(tmp_path / "repo", [{"state.txt": state(n)} for n in range(3)])
+    main = git(root, "branch", "--show-current")
+    git(root, "switch", "-c", "1.x")
+    release = commit(root, "ok on the release branch\n")
+    git(root, "switch", main)
+    shas += [commit(root, state(n)) for n in range(3, 6)]
+    return history(root, shas, release=release)
+
+
+def test_good_not_ancestor_uses_merge_base(tmp_path):
+    repo = branched(tmp_path, broken_from=4)
+    result = bisect(repo.path, repo.release, repo.shas[-1], repo.evaluate)
+    assert result.culprit == repo.shas[4]
+    assert result.steps[0] == (repo.shas[2], "good")
+
+
+def test_merge_base_already_bad_gives_none(tmp_path):
+    repo = branched(tmp_path, broken_from=1)  # the release branch fixed it for itself
+    result = bisect(repo.path, repo.release, repo.shas[-1], repo.evaluate)
+    assert result.culprit is None and "branched off" in result.reason
+    assert repo.asked == [repo.shas[2]] and untouched(repo)
+
+
+def test_the_culprit_can_be_inside_a_merged_branch(tmp_path):
+    root, shas = make_repo(tmp_path / "repo", [{"state.txt": "ok\n"}])
+    main = git(root, "branch", "--show-current")
+    git(root, "switch", "-c", "feature")
+    commit(root, "ok still\n")
+    culprit = commit(root, "broken\n")
+    git(root, "switch", main)
+    write_files(root, {"other.txt": "meanwhile\n"})
+    git(root, "add", "-A")
+    git(root, "commit", "-m", "meanwhile")
+    git(root, "merge", "--no-ff", "-m", "Merge the feature", "feature")
+    repo = history(root, [*shas, git(root, "rev-parse", "HEAD")])
+    assert run(repo).culprit == culprit
+
+
+def test_unrelated_histories_give_none(broken_repo):
+    git(broken_repo.root, "switch", "--orphan", "alone")
+    other = commit(broken_repo.root, "ok\n")
+    result = bisect(broken_repo.path, other, broken_repo.shas[-1], broken_repo.evaluate)
+    assert result.culprit is None and "history" in result.reason and broken_repo.asked == []

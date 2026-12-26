@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 
-from kulp.sandbox.docker import _git
+from kulp.sandbox.docker import GIT_SETTINGS, _call, _git
 
 # A final release: 1, 1.2, v1.2.3. Anything else (rc1, post1, "latest") is left out.
 RELEASE = re.compile(r"v?(\d+(?:\.\d+)*)")
@@ -45,6 +45,22 @@ def _releases(repo_dir: str) -> list[tuple[list[int], str, int]]:
 
 def _timestamp(repo_dir: str, sha: str) -> int:
     return int(_run(repo_dir, "log", "-1", "--format=%ct", sha, "--"))
+
+
+def full_sha(repo_dir: str, ref: str) -> str:
+    return _run(repo_dir, "rev-parse", "--verify", f"{ref}^{{commit}}")
+
+
+def bisect_command(repo_dir: str, *args: str) -> str:
+    """One `git bisect` command, giving what it printed.
+
+    Exit code 2 is not a failure: only commits that had to be skipped are left.
+    """
+    argv = ["git", *GIT_SETTINGS, "-C", repo_dir, "bisect", *args]
+    code, out, err = _call(subprocess.run, argv, timeout=600)
+    if code not in (0, 2):
+        raise RuntimeError(f"git bisect {args[0]} failed: {err.strip()[-500:]}")
+    return out
 
 
 def commit_date(repo_dir: str, sha: str) -> str:

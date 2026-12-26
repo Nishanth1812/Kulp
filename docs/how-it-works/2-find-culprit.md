@@ -2,7 +2,7 @@
 
 **Goal:** name the commit that broke it, or say "not sure".
 
-**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, and the search for a good release (Tasks 1–3 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
+**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, the search for a good release, and the binary search (Tasks 1–4 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
 
 ## The idea
 
@@ -86,6 +86,30 @@ The binary search needs two ends: a commit with the bug (HEAD) and an older one 
 A version the reporter names is ignored if it was released after HEAD, because it might pass only because it already contains the fix.
 
 **Why growing steps.** The first version of this walked the newest releases one by one. more-itertools has 62 releases, and ten of them reach back only to 10.4.0, so anything older was lost. With growing steps, seven checks cover all 62. The price is that the release found may be further from the bug than needed, which costs the binary search two or three more checks.
+
+## The binary search
+
+`bisect` in [analysis/bisect.py](../../src/kulp/analysis/bisect.py) finds the first bad commit between the good release and HEAD. It lets `git bisect` choose which commit to check next, runs `evaluate` on it, and reports the verdict back, until one commit is left. Each check halves what remains.
+
+**What a real run showed.** Searching more-itertools for the commit that introduced the `bucket` class: 2,268 commits, 11 checks, and the answer was the commit titled "Rename separate() to bucket()". This used a quick stand-in check, not Docker.
+
+**A release on its own branch.** Projects often fix an old release on a side branch, so the good commit is not part of HEAD's history. The search then starts where the two split (the *merge base*), and only if the test passes there. Otherwise the answer is "not sure".
+
+```mermaid
+gitGraph
+    commit
+    commit id: "merge base"
+    branch release
+    commit id: "good release"
+    checkout main
+    commit
+    commit id: "culprit"
+    commit id: "HEAD"
+```
+
+**When it gives up**, always with a reason: the commits next to the change had to be skipped, the histories are unrelated, or 40 checks were not enough.
+
+**The checkout never moves.** `git bisect --no-checkout` only records which commit is next; `evaluate` checks it out in a folder of its own. The bisect state is cleared even if a check crashes.
 
 ## Problems we hit
 
