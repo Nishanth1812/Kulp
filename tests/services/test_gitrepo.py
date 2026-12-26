@@ -63,13 +63,20 @@ def test_release_tags_leave_out_releases_made_after_head(make_repo, monkeypatch)
     assert release_tags(str(root), shas[0]) == ["v1.0"]
 
 
-def test_release_tags_keep_a_release_made_on_another_branch(make_repo):
+def test_release_tags_keep_a_release_made_on_another_branch(make_repo, monkeypatch):
+    def dated(year):  # fixed dates: commits made "now" may or may not share a second
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"{year}-01-01T00:00:00+00:00")
+
+    dated(2020)
     root, _ = make_repo([{"a.txt": "1\n"}])
     main = git(root, "branch", "--show-current")
     git(root, "switch", "-c", "1.x")
+    dated(2021)
     commit(root, {"a.txt": "fix\n"})
     git(root, "tag", "v1.0.1")
     git(root, "switch", main)
+    dated(2022)
+    commit(root, {"b.txt": "1\n"})
     assert release_tags(str(root), "HEAD") == ["v1.0.1"]
 
 
