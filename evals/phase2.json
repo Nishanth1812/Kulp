@@ -1,0 +1,37 @@
+[
+  {
+    "issue": "https://github.com/pyparsing/pyparsing/issues/695",
+    "ref": "d90d38b283efaece7ac7cace7050ba55cb82abe5",
+    "culprit": "e266043733fdc83a51c5f961fb4f8027230b75e3"
+  },
+  {
+    "issue": "https://github.com/pyparsing/pyparsing/issues/618",
+    "ref": "cba6c92de2c9caaf58597a84c03f3f235ce04367",
+    "culprit": "5554fbfed81ccd8919075f23bc82ea8485014d6d"
+  },
+  {
+    "issue": "https://github.com/pyparsing/pyparsing/issues/504",
+    "ref": "c09eb6e4bb283b375e53cfe851bb6a63ed3957bb",
+    "culprit": "4cd691f3c3e342f842629a1328a9d12f10af4755"
+  },
+  {
+    "issue": "https://github.com/pyparsing/pyparsing/issues/548",
+    "ref": "4bcb251e8c61b005fc1cdd0c483e889ecb6b5c87",
+    "culprit": "4a3a62a794d600d27492810b0caf822b7c990f16"
+  },
+  {
+    "issue": "https://github.com/andialbrecht/sqlparse/issues/826",
+    "ref": "acd8e5817b5be5f9b9a7b159c1bacc45179f4e44",
+    "culprit": "1a3bfbd50b82c05d9adcc51bacba059671dc1bc7"
+  },
+  {
+    "issue": "https://github.com/pallets/click/issues/1980",
+    "ref": "da2b658e6185b5ae69abcefe755077336024a5e6",
+    "culprit": "e79c2b47aa5b456e6c70f980ecf0f883447eb340"
+  },
+  {
+    "issue": "https://github.com/marshmallow-code/marshmallow/issues/2915",
+    "ref": "7324d8f3567c0a29a93b0a8f98bdf90307aefb19",
+    "culprit": "19ca8dce2d5bde94509a4a89e495f35c695442d5"
+  }
+]
