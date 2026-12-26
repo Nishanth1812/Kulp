@@ -21,6 +21,8 @@ Each entry: what was chosen, what else was possible, and why.
 | Code that talks to an outside service is also checked against the real service, outside `tests/` | Only made-up answers in unit tests | Unit tests cannot show that our idea of the service is right. It found a lost token on renamed repositories |
 | The approval page has a password and CSRF protection | An unguessable link | Anyone with the link could otherwise approve |
 | A tested revert is the fix of last resort | No fix when the model fails | It works without any model skill, and is labelled as a revert |
+| Releases newer than the commit under test are ignored | Trying every release, or only those in the commit's history | A later release may contain the fix; one on a release branch is still useful |
+| Git commands on the checkout run with hooks switched off | Trusting the machine's git setup | The repository is a stranger's and these commands run outside Docker |
 
 The full list with the reasoning behind each is in the [plan overview](superpowers/plans/2026-12-21-kulp-overview.md).
 

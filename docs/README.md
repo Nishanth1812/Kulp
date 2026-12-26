@@ -8,9 +8,10 @@ Kulp takes a GitHub issue, writes a test that fails for the reported reason, fin
 
 1. [Architecture](architecture.md): the whole system on one page.
 2. [Phase 1: Reproduce the bug](how-it-works/1-reproduce.md): how each part works.
-3. [Decisions](decisions.md): why it is built this way.
-4. [How we work](workflow.md): branches, commits, CI and tests.
-5. [Plans](superpowers/plans/2026-12-21-kulp-overview.md): the task-by-task build plans, including phases not built yet.
+3. [Phase 2: Find the culprit](how-it-works/2-find-culprit.md): being built.
+4. [Decisions](decisions.md): why it is built this way.
+5. [How we work](workflow.md): branches, commits, CI and tests.
+6. [Plans](superpowers/plans/2026-12-21-kulp-overview.md): the task-by-task build plans, including phases not built yet.
 
 ## Glossary
 

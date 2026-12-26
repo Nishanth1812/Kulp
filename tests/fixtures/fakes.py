@@ -26,22 +26,22 @@ def write_files(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
+def git(root: Path, *args: str) -> str:
+    settings = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
+    done = subprocess.run(["git", "-C", str(root), *settings, *args], check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
 def make_repo(root: Path, commits: list[dict[str, str]]) -> tuple[Path, list[str]]:
     """A real git repository with one commit per dictionary of files."""
-
-    def git(*args):
-        settings = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
-        done = subprocess.run(["git", "-C", str(root), *settings, *args], check=True, capture_output=True, text=True)
-        return done.stdout.strip()
-
     root.mkdir(parents=True, exist_ok=True)
-    git("init")
+    git(root, "init")
     shas = []
     for files in commits:
         write_files(root, files)
-        git("add", "-A")
-        git("commit", "--allow-empty", "-m", "c")
-        shas.append(git("rev-parse", "HEAD"))
+        git(root, "add", "-A")
+        git(root, "commit", "--allow-empty", "-m", "c")
+        shas.append(git(root, "rev-parse", "HEAD"))
     return root, shas
 
 
