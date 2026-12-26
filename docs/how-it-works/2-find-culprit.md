@@ -2,7 +2,7 @@
 
 **Goal:** name the commit that broke it, or say "not sure".
 
-**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, the search for a good release, and the binary search (Tasks 1–4 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
+**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, the search for a good release, the binary search and the confirm step (Tasks 1–5 of 7). Nothing uses them yet: `kulp run` still stops after reproducing.
 
 ## The idea
 
@@ -111,7 +111,25 @@ gitGraph
 
 **The checkout never moves.** `git bisect --no-checkout` only records which commit is next; `evaluate` checks it out in a folder of its own. The bisect state is cleared even if a check crashes.
 
+## Confirming the suspect
+
+The binary search gives one commit. `confirm` in [analysis/confirm.py](../../src/kulp/analysis/confirm.py) checks it from three sides before Kulp will name it.
+
+| Check | Must be | What it rules out |
+|---|---|---|
+| The suspect itself | bad | a fluke during the search |
+| The commit just before it | good | the bug being older than the suspect |
+| Today's code with the suspect undone | good | the suspect not being the cause |
+
+The third is the strongest. Say a library released a breaking change around the same days: the commit before passes and the suspect fails, because each is installed as of its own date. Undoing the commit on today's code does not fix that, so the answer is "not sure".
+
+The undone version is a new commit dated today, so it is installed with HEAD's date. If undoing it conflicts with later changes, the answer is also "not sure".
+
+**What a real run showed.** On a small package with a bug planted in its sixth of eight commits, with real Docker: HEAD was bad, release 1.1 good, the search found the commit in 2 checks, and all three confirmations held. Each check took 29–90 seconds. Confirm checks two commits the search had already checked, on purpose, as a second opinion.
+
 ## Problems we hit
+
+**Every check can be "skip" for a boring reason.** The first real run of the chain answered "skip" everywhere: the made-up package described itself in a way the `setuptools` of that month could not yet read, so it never installed. The answer "not sure" is right, but it should also say that installing failed. Task 6 has to carry that reason through.
 
 **Phase 1 ran a project's hooks.** While writing the git helpers we found that checking out a project could run the project's own scripts on your machine, outside Docker, on machines set up to take hooks from a project folder. A test reproduces it; `GIT_SETTINGS` now switches hooks off for every git command.
 
