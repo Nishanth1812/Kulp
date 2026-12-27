@@ -113,3 +113,25 @@ def test_a_suspect_already_undone_is_not_the_cause(tmp_path):
 
     ok, reason, suspect = confirm(str(root), "HEAD", shas[1], evaluate)
     assert not ok and "already undone" in reason and not suspect
+
+
+FILLER = "    a = 1\n    b = 2\n    c = 3\n"
+
+
+@pytest.mark.parametrize("around", ["", FILLER], ids=["short functions", "copied code around the line"])
+def test_an_undo_never_moves_into_another_function(tmp_path, around):
+    # One function loses its check and gets it back; later the other loses the same line. That is the cause now.
+    def code(parse_checks, render_checks, number):
+        def function(name, checks):
+            return f"def {name}(x):\n{around}" + ("    check(x)\n" if checks else "") + f"{around}    return x\n\n\n"
+
+        return {"code.py": function("parse", parse_checks) + function("render", render_checks), "CHANGES": f"{number}\n"}
+
+    commits = [code(True, True, 1), code(False, True, 2), code(True, True, 3), code(True, False, 4)]
+    root, shas = make_repo(tmp_path / "repo", commits)
+
+    def evaluate(sha, cap_date=None):
+        return "good" if git(root, "show", f"{sha}:code.py").count("check(x)") == 2 else "bad"
+
+    ok, _, _ = confirm(str(root), "HEAD", shas[1], evaluate)
+    assert not ok

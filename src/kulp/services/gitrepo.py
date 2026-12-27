@@ -104,27 +104,22 @@ def revert_on(repo_dir: str, head: str, culprit: str) -> str | None:
     """A commit that is `head` with `culprit` undone; `head` itself if nothing is left to undo;
     None if later changes are in the way.
 
-    When a clean revert conflicts, only the culprit's hunks that still fit are undone. Later work is
-    never overwritten: a test that passed because of that would prove nothing about the culprit.
+    Where a clean revert conflicts, the later text is kept and the rest is undone. It must stay a
+    merge: `git apply` searches for a place where a change fits, and can "undo" it somewhere else.
     """
     merge = len(_run(repo_dir, "rev-list", "--parents", "-n", "1", culprit, "--").split()) > 2
+    revert = ["revert", "--no-edit", *(["-m", "1"] if merge else [])]
     head = full_sha(repo_dir, head)
     with tempfile.TemporaryDirectory() as temp:
-        tree, patch = os.path.join(temp, "revert"), os.path.join(temp, "culprit.patch")
+        tree = os.path.join(temp, "revert")
         _run(repo_dir, "worktree", "add", "--detach", tree, head)  # the checkout itself is not touched
         try:
-            if not _succeeds(tree, "revert", "--no-edit", *(["-m", "1"] if merge else []), culprit):
-                if _succeeds(tree, "diff", "--quiet", "HEAD"):  # the revert changed nothing
-                    return head
+            if not _succeeds(tree, *revert, culprit):
+                if not _run(tree, "status", "--porcelain", "--untracked-files=no"):
+                    return head  # no conflict and no change: it is undone already
                 _run(tree, "reset", "--hard", head)
-                _run(tree, "diff", "--binary", *PLAIN, f"--output={patch}", f"{culprit}^", culprit)
-                # It "fails" if any hunk did not fit; the ones that did are still undone.
-                _succeeds(tree, "apply", "-R", "-C1", "--reject", "--whitespace=nowarn", patch)
-                _run(tree, "clean", "-fq", "--", "*.rej")
-                _run(tree, "add", "-A")
-                if _succeeds(tree, "diff", "--cached", "--quiet"):  # none fitted
+                if not _succeeds(tree, *revert, "-X", "ours", culprit):
                     return None
-                _run(tree, "commit", "-m", "Undo what still fits")
             reverted = _run(tree, "rev-parse", "HEAD")
             _run(repo_dir, "update-ref", "refs/heads/kulp-revert", reverted)  # so a clone gets it
             return reverted

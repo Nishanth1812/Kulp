@@ -155,25 +155,40 @@ def test_revert_conflict_returns_none(conflicting_repo):
     assert len(worktrees(conflicting_repo.root)) == 1
 
 
-ADDED_NEXT_TO = [  # a later commit adds lines right next to the culprit's, and changes a second file it touched
-    {"code.py": "top\n\nbottom\n", "CHANGES": "1\n"},
-    {"code.py": "top\n\nbug\n\nbottom\n", "CHANGES": "2\n"},
-    {"code.py": "top\n\nlater\n\nbug\n\nbottom\n", "CHANGES": "3\n"},
-]
+CODE = "def parse(x):\n    return x\n\n\ndef extra():\n    a = 1\n    b = 2\n    c = 3\n    return a + b + c\n"
+BROKEN = CODE.replace("return x", "return None")
 
 
-@pytest.mark.parametrize("setting", [None, "diff.noprefix", "diff.mnemonicprefix", "color.diff"])
-def test_revert_conflict_undoes_only_the_hunks_that_still_fit(make_repo, setting):
-    root, shas = make_repo(ADDED_NEXT_TO)
-    if setting:  # how this machine likes to see diffs must not change what is undone
-        git(root, "config", setting, "always" if setting == "color.diff" else "true")
+@pytest.mark.parametrize("setting", [None, "diff.noprefix", "diff.context", "color.diff", "merge.conflictstyle"])
+def test_a_clash_elsewhere_keeps_the_later_text_and_undoes_the_rest(make_repo, setting):
+    later = BROKEN.replace("c = 3", "c = 30")
+    root, shas = make_repo(
+        [{"code.py": CODE, "CHANGES": "1\n"}, {"code.py": BROKEN, "CHANGES": "2\n"}, {"code.py": later, "CHANGES": "3\n"}]
+    )
+    if setting:  # how this machine likes its diffs must not change what is undone
+        git(root, "config", setting, {"diff.context": "0", "color.diff": "always", "merge.conflictstyle": "diff3"}.get(setting, "true"))
     undone = revert_on(str(root), "HEAD", shas[1])
-    assert git(root, "show", f"{undone}:code.py") == "top\n\nlater\n\nbottom"  # later work is kept
-    assert git(root, "show", f"{undone}:CHANGES") == "3"  # did not fit, left alone
-    assert git(root, "ls-tree", "--name-only", undone).split() == ["CHANGES", "code.py"]  # no reject files
+    assert git(root, "show", f"{undone}:code.py") == CODE.replace("c = 3", "c = 30").strip()
+    assert git(root, "show", f"{undone}:CHANGES") == "3"  # the clash: the later text stays
     assert git(root, "rev-parse", "kulp-revert") == undone
     assert git(root, "rev-parse", f"{undone}^") == shas[2]
     assert git(root, "rev-parse", "HEAD") == shas[2]
+
+
+def test_lines_added_right_next_to_the_culprits_cannot_be_separated(make_repo):
+    root, shas = make_repo(
+        [
+            {"code.py": "top\n\nbottom\n"},
+            {"code.py": "top\n\nbug\n\nbottom\n"},
+            {"code.py": "top\n\nlater\n\nbug\n\nbottom\n"},
+        ]
+    )
+    assert revert_on(str(root), "HEAD", shas[1]) is None
+
+
+def test_a_conflict_over_a_file_the_culprit_added_is_not_already_undone(make_repo):
+    root, shas = make_repo([{"a.txt": "1\n"}, {"new.txt": "1\n"}, {"new.txt": "2\n"}])
+    assert revert_on(str(root), "HEAD", shas[1]) is None
 
 
 def test_revert_of_something_already_undone_gives_head(make_repo):
