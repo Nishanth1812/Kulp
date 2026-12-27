@@ -23,7 +23,7 @@ flowchart TD
     D -->|yes| E{Confirmed from three sides?}
     E -->|no| N
     E -->|yes| F[culprit_found]
-    N -->|no tests left| G[not_sure, with the first test's reason]
+    N -->|no tests left| G["not_sure: a suspect if one was found,<br>else the first test's reason"]
 ```
 
 Phase 1 keeps up to three accepted tests. Each gets its own attempt, with its own way of failing on HEAD to compare against, and the first confirmed commit wins.
@@ -39,7 +39,7 @@ While it works, `kulp run` prints a line for each stage and for each commit chec
 | `release_tags` | which releases existed at this commit, newest first | finding one where the test passes |
 | `resolve_version` | which commit is "version 1.1" | trying what the reporter says worked, first |
 | `merge_base` | where two branches split | a good release that is on another branch |
-| `revert_on` | this code with one commit undone, in up to two ways | confirming the suspect |
+| `revert_on` | this code with one commit undone | confirming the suspect |
 | `commit_date` | when a commit was made | installing packages as of that day |
 | `subject`, `diff` | what the commit says and changes | showing the answer |
 
@@ -51,7 +51,7 @@ Choices worth knowing:
 - Releases are ordered by their numbers, so `1.10` is newer than `1.9`.
 - Releases made after the commit under test are left out. Without that, a run on an old commit could pick a "good" release that already contains the fix.
 - A version the reporter names is looked up among real tags. Anything else, including text that is not a version, gives no answer.
-- `revert_on` works in a temporary second checkout (a git *worktree*), so the main one never changes. Each result is kept on a branch (`kulp-revert...`), so a later copy of the repository still has it.
+- `revert_on` works in a temporary second checkout (a git *worktree*), so the main one never changes. The result is kept on a branch named `kulp-revert`, so a later copy of the repository still has it.
 
 **The repository is a stranger's, and this code runs on your machine, not in Docker.** Git can run scripts called *hooks* at points such as checkout and commit. Some machines are set up to take hooks from a folder inside the project, which would let the project run code on your computer. Every call here switches hooks off.
 
@@ -149,14 +149,15 @@ The third is the strongest. Say a library released a breaking change around the 
 
 The undone version is a new commit dated today, so it is installed with HEAD's date.
 
-**When later changes are in the way.** A plain revert stops with a conflict if newer work touched the same lines, or merely the same changelog. Kulp then builds two approximations and runs the test on each:
+**When later changes are in the way.** A plain revert stops with a conflict if newer work touched the same lines, or merely the same changelog. Kulp then undoes only the *hunks* that still fit (a hunk is one changed block of a file) and leaves the rest as they are.
 
-1. **Only the hunks that still fit.** A *hunk* is one changed block of a file. Each block of the suspect is undone on its own; blocks that no longer fit are left as they are.
-2. **The older text wins.** `git revert -X theirs` takes the code from before the suspect wherever the two clash.
+It never takes the older text where the two clash. That would also throw away the later change, and if the later change were the real cause, the test would pass and Kulp would blame the wrong commit.
 
-The suspect is confirmed only if the test passes on one of them. A broken approximation cannot confirm anything, so guessing here is safe: the worst outcome is still "not sure". If neither can be built, for example because a changed file was later deleted, the answer is "not sure".
+If none of the hunks fits, the answer is "not sure". If there turns out to be nothing left to undo, because the commit was already reverted, it is not the cause.
 
 **A suspect that could not be confirmed.** When the first two checks hold and only the third does not, the answer is still "not sure", and the commit is printed as `Suspect, not confirmed`. It may well be right: too much was built on it to take it out. It may also be wrong, as in the library example above, so nothing later treats it as an answer.
+
+The same happens when all three checks hold but the test also fails on the release the reporter says works. The commit found is then older than that release, which contradicts the report, so either the test or the report is wrong.
 
 **What a real run showed.** On a small package with a bug planted in its sixth of eight commits, with real Docker: HEAD was bad, release 1.1 good, the search found the commit in 2 checks, and all three confirmations held. Each check took 29–90 seconds. Confirm checks two commits the search had already checked, on purpose, as a second opinion.
 
@@ -170,7 +171,9 @@ The first run is what made the difference between "the parts work" and "the tool
 
 **Every check can be "skip" for a boring reason.** The first real run of the chain answered "skip" everywhere: the made-up package described itself in a way the `setuptools` of that month could not yet read, so it never installed. The answer "not sure" is right, but it should also say that installing failed. Task 6 has to carry that reason through.
 
-**A plain revert rejected right answers.** On the first run over real bugs, the search found the correct commit for `pyparsing` issues 695 and 618, and Kulp still answered "not sure": the reverts conflicted, mostly in the changelog. The two approximations above are the fix, and it needs both. For issue 618, "the older text wins" also removed a property a later commit had added next to the culprit's lines, and the code crashed. For issue 504, the hunks that fit were not enough.
+**A plain revert rejected right answers.** On the first run over real bugs, the search found the correct commit for `pyparsing` issues 695 and 618, and Kulp still answered "not sure": the reverts conflicted, mostly in the changelog. Undoing the hunks that fit is the fix.
+
+**The next fix named wrong commits.** A second way of undoing, `git revert -X theirs`, was added for one more case (issue 504). The review then built a history where a bug is introduced, fixed and introduced again, and Kulp confidently named the first one: taking the older text had removed the later break along with it. It is gone, and 504 is a suspect again.
 
 **Nothing from before 2019 could be installed.** Real runs kept reporting "N of the commits tried could not be installed". The cause was the date cap itself: it hid every `setuptools` new enough for `uv` to build with. With the floor above, releases of `click` and `sqlparse` from 2009 to 2016 install. Code that only runs on Python 2 still cannot, and counts as "skip".
 
