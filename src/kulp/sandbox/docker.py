@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
 import tomllib
 import uuid
@@ -68,9 +69,9 @@ cat /tmp/report.xml 2>/dev/null
 """
 
 
-def _call(run: Callable, argv: list[str], timeout: int | None = None, input: bytes | None = None):
+def _call(run: Callable, argv: list[str], timeout: int | None = None, input: bytes | None = None, stdin=None):
     # Never our own input: inside the server that is the pipe the client talks through.
-    feed = {"stdin": subprocess.DEVNULL} if input is None else {"input": input}
+    feed = {"stdin": stdin or subprocess.DEVNULL} if input is None else {"input": input}
     done = run(argv, capture_output=True, timeout=timeout, **feed)
     return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
 
@@ -199,25 +200,40 @@ def _checked_pins(listing: str) -> str | None:
     return "".join(f"{line}\n" for line in kept) or None
 
 
+def _owned_by_root(entry: tarfile.TarInfo) -> tarfile.TarInfo:
+    entry.uid = entry.gid = 0
+    entry.uname = entry.gname = "root"
+    if os.name == "nt":  # no modes to keep here: do what `docker cp` does with a Windows file
+        entry.mode = (entry.mode | 0o111) & 0o755
+    return entry
+
+
 def _container(
-    run: Callable, base: str, script: str, copy: tuple[str, str], save: str | None, *args: str
+    run: Callable, base: str, script: str, copy: tuple[Path, str], save: str | None, *args: str
 ) -> tuple[bool, str]:
     """Copy files into a new container and run `script` there, keeping the result as image `save`.
 
     Gives (True, what the script printed) or (False, the end of the log).
     """
     name = f"kulp-install-{uuid.uuid4().hex}"
-    source, target = copy
+    source, target = copy[0], PurePosixPath(copy[1])
     steps = [
         ["docker", "create", "--name", name, *LIMITS, "-w", "/src", base, "sh", "-c", script, *(["sh", *args] if args else [])],
-        ["docker", "cp", source, f"{name}:{target}"],
+        ["docker", "cp", "-", f"{name}:{target.parent}"],
         ["docker", "start", "-a", name],
         *([["docker", "commit", name, save]] if save else []),
     ]
     printed = ""
+    archive = tempfile.TemporaryFile()
     try:
+        # Sent as our own archive: on Linux `docker cp` keeps the owner from this machine, and root
+        # in the container, with no capabilities, could not write into another user's folders.
+        # Links are stored as links, never followed.
+        with tarfile.open(fileobj=archive, mode="w") as tar:
+            tar.add(source, arcname=target.name, filter=_owned_by_root)
+        archive.seek(0)
         for argv in steps:
-            code, out, err = _call(run, argv, timeout=INSTALL_TIMEOUT_S)
+            code, out, err = _call(run, argv, timeout=INSTALL_TIMEOUT_S, stdin=archive if argv[1] == "cp" else None)
             if code:
                 return False, (out + err)[-4000:]
             if argv[1] == "start":
@@ -227,6 +243,7 @@ def _container(
         _call(run, ["docker", "kill", name])  # stopping our command does not stop the container
         return False, f"Install timed out after {INSTALL_TIMEOUT_S} seconds"
     finally:
+        archive.close()
         _call(run, ["docker", "rm", "-f", name])
 
 
@@ -240,7 +257,7 @@ def _install_as_of(run: Callable, path: Path, image: str, cap_date: str) -> Inst
     requires = table.get("requires-python") if isinstance(table, dict) else None
     python = pick_python(requires if isinstance(requires, str) else None, cap_date)
     cap = f"--exclude-newer {cap_date}"
-    source = (f"{path}/.", "/src")
+    source = (path, "/src")
 
     marker = f"pins-{uuid.uuid4().hex}"
     script = _list_script(python, cap_date, _group_flags(project))
@@ -259,7 +276,7 @@ def _install_as_of(run: Callable, path: Path, image: str, cap_date: str) -> Inst
             file = Path(temp) / "pins.txt"
             file.write_text(pins, encoding="utf-8", newline="\n")
             script = f"set -e\nuv venv /env --python {python}\n{PIP} {cap} -r /tmp/pins.txt\n"
-            ok, out = _container(run, IMAGE, script, (str(file), "/tmp/pins.txt"), environment)
+            ok, out = _container(run, IMAGE, script, (file, "/tmp/pins.txt"), environment)
         if not ok:
             return InstallResult(ok=False, log_tail=out)
 
@@ -282,7 +299,7 @@ def install(
     image = f"kulp-ws:{workspace_id}"
     if cap_date is not None:
         return _install_as_of(run, path, image, cap_date)
-    ok, out = _container(run, IMAGE, _install_script(path), (f"{path}/.", "/src"), image)
+    ok, out = _container(run, IMAGE, _install_script(path), (path, "/src"), image)
     return InstallResult(ok=ok, cache_key=image if ok else None, log_tail="" if ok else out)
 
 

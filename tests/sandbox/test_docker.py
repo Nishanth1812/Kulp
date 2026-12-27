@@ -1,4 +1,6 @@
+import os
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -60,6 +62,7 @@ class FakeDocker:
 
     def __init__(self, xml=SUITE.format(case()), fail=None, hang=None):
         self.calls, self.xml, self.fail, self.hang = [], xml, fail, hang
+        self.copies = []  # (folder in the container, {name: (entry, contents)}) for each copy
 
     def __call__(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
@@ -68,6 +71,10 @@ class FakeDocker:
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
         if step == self.fail:
             return subprocess.CompletedProcess(argv, 1, b"", b"it broke")
+        if step == "cp":
+            with tarfile.open(fileobj=kwargs["stdin"], mode="r|") as tar:
+                entries = {m.name: (m, tar.extractfile(m).read() if m.isreg() else b"") for m in tar}
+            self.copies.append((argv[-1].partition(":")[2], entries))
         out = f"the log\n{argv[-1]}\n{self.xml}".encode() if step == "run" else b""
         return subprocess.CompletedProcess(argv, 0, out, b"")
 
@@ -153,6 +160,46 @@ def test_install_saves_an_image_and_removes_the_container(tmp_path):
     create = docker.argv("create")
     assert not {"-e", "-v", "--env", "--volume", "--mount", "--privileged"} & set(create)
     assert "--group" not in create[-1]
+
+
+def test_the_project_is_copied_in_as_root(tmp_path):
+    # Root in the container has no capabilities, so it cannot write what another user owns.
+    workspace(tmp_path)
+    (tmp_path / "ws" / "w1" / "tests").mkdir()
+    (tmp_path / "ws" / "w1" / "tests" / "a.txt").write_text("x", encoding="utf-8")
+    docker = FakeDocker()
+    install("w1", tmp_path, run=docker)
+    assert docker.argv("cp")[:3] == ["docker", "cp", "-"]
+    [(into, entries)] = docker.copies
+    assert into == "/"
+    assert entries["src"][0].isdir() and entries["src/tests"][0].isdir()
+    assert entries["src/tests/a.txt"][1] == b"x"
+    assert {(m.uid, m.gid, m.uname, m.gname) for m, _ in entries.values()} == {(0, 0, "root", "root")}
+
+
+def test_file_modes_reach_the_container(tmp_path):
+    workspace(tmp_path)
+    for name, mode in [("run.sh", 0o755), ("data.txt", 0o644)]:
+        (tmp_path / "ws" / "w1" / name).write_text("x", encoding="utf-8")
+        (tmp_path / "ws" / "w1" / name).chmod(mode)
+    docker = FakeDocker()
+    install("w1", tmp_path, run=docker)
+    modes = [docker.copies[0][1][f"src/{name}"][0].mode for name in ("run.sh", "data.txt")]
+    # Windows has no modes to keep: everything arrives as `docker cp` itself would send it.
+    assert modes == ([0o755, 0o755] if os.name == "nt" else [0o755, 0o644])
+
+
+def test_a_link_in_the_project_is_not_followed(tmp_path):
+    workspace(tmp_path)
+    (tmp_path / "secret").write_text("key", encoding="utf-8")
+    try:
+        os.symlink(tmp_path / "secret", tmp_path / "ws" / "w1" / "link")
+    except OSError:
+        pytest.skip("this machine cannot make links")
+    docker = FakeDocker()
+    install("w1", tmp_path, run=docker)
+    entry, contents = docker.copies[0][1]["src/link"]
+    assert entry.issym() and contents == b""
 
 
 def test_install_includes_the_projects_test_groups(tmp_path):
@@ -323,8 +370,9 @@ class DatedDocker(FakeDocker):
         done = super().__call__(argv, **kwargs)
         if argv[1] == "image" and not self.cached:
             return subprocess.CompletedProcess(argv, 1, b"", b"No such image")
-        if argv[1] == "cp" and argv[-1].endswith(":/tmp/pins.txt"):
-            self.pinned_files.append(Path(argv[2]).read_text(encoding="utf-8"))
+        if argv[1] == "cp" and self.copies and "pins.txt" in self.copies[-1][1]:
+            assert self.copies[-1][0] == "/tmp"
+            self.pinned_files.append(self.copies[-1][1]["pins.txt"][1].decode("utf-8"))
         if argv[1] == "start" and len(self.creates()) == 1:
             return subprocess.CompletedProcess(argv, 0, f"{self.creates()[0][-1]}\n{self.pins}".encode(), b"")
         return done
@@ -366,8 +414,7 @@ def test_the_shared_environment_never_sees_the_project(tmp_path):
     workspace(tmp_path)
     docker = DatedDocker()
     install("w1", tmp_path, DATE, run=docker)
-    copied = [argv[2] for argv, _ in docker.calls if argv[1] == "cp"]
-    assert [source.endswith("w1/.") or source.endswith("w1\\/.") for source in copied] == [True, False, True]
+    assert ["src/pyproject.toml" in entries for _, entries in docker.copies] == [True, False, True]
     for argv in docker.creates():
         assert not {"-e", "-v", "--env", "--volume", "--mount", "--privileged"} & set(argv[: argv.index("-c")])
 
