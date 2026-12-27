@@ -36,7 +36,7 @@ def classify(runs: list[RunResult], exception_type: str | None) -> Verdict:
 NOT_INSTALLED = "it could not be installed"
 NOT_CHECKED_OUT = "it could not be checked out"
 # git also prints the next commit's title, so only a whole line of its own wording counts.
-FIRST_BAD = re.compile(r"^[0-9a-f]{40,64} is the first bad commit$", re.MULTILINE)
+FIRST_BAD = re.compile(r"^[0-9a-f]{40,64} is the first '?bad'? commit$", re.MULTILINE)  # 2.56 added the quotes
 ONLY_SKIPPED = re.compile(r"^There are only 'skip'ped commits left", re.MULTILINE)
 
 

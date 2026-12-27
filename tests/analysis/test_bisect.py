@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -7,6 +8,7 @@ from kulp.analysis.bisect import bisect, classify, make_evaluator
 from kulp.config import Settings
 from kulp.deps import Deps
 from kulp.models import ReproTest, RunResult, RunState
+from kulp.services.gitrepo import bisect_command
 from tests.fixtures.fakes import FakeLLM, FakeSandbox, git, make_repo, write_files
 
 FAIL = RunResult(outcome="failed", exception_type="ValueError")
@@ -121,6 +123,15 @@ def test_finds_breaking_commit(broken_repo):
 def test_a_culprit_right_after_the_good_commit_needs_no_check(broken_repo):
     result = bisect(broken_repo.path, broken_repo.shas[4], broken_repo.shas[5], broken_repo.evaluate)
     assert result.culprit == broken_repo.shas[5] and broken_repo.asked == []
+
+
+@pytest.mark.parametrize("said", ["first bad commit", "first 'bad' commit"])  # git 2.56 added the quotes
+def test_both_of_gits_wordings_are_understood(broken_repo, monkeypatch, said):
+    def speak(*args):
+        return re.sub("first '?bad'? commit", said, bisect_command(*args))
+
+    monkeypatch.setattr("kulp.analysis.bisect.bisect_command", speak)
+    assert run(broken_repo).culprit == broken_repo.shas[5]
 
 
 def test_skip_next_to_culprit_gives_none(broken_repo):

@@ -182,6 +182,8 @@ Both are gone. `-X ours` rescues issue 695. Issues 618 and 504 are suspects: cor
 
 **Phase 1 ran a project's hooks.** While writing the git helpers we found that checking out a project could run the project's own scripts on your machine, outside Docker, on machines set up to take hooks from a project folder. A test reproduces it; `GIT_SETTINGS` now switches hooks off for every git command.
 
+**A newer git changed one line of output.** The search knows it has finished when git prints `is the first bad commit`. Git 2.56 writes `first 'bad' commit`, with quotes, so on the CI runner no search ever finished: it re-checked until it gave up. Every test passed on this machine, which has git 2.47. Both wordings are now accepted, and a test tries each whatever git runs it.
+
 **Old build tools cannot install in place.** The first real run failed on both projects with `no attribute 'build_editable'`. An "editable" install, which points at the source instead of copying it, needs `setuptools` from August 2022 or later. Kulp now tries it and falls back to a plain install.
 
 ## Test yourself
