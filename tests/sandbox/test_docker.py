@@ -413,6 +413,22 @@ def test_a_package_list_with_anything_but_exact_versions_is_refused(tmp_path, li
     assert len(docker.creates()) == 1
 
 
+@pytest.mark.parametrize(
+    "asked, used",
+    [
+        ("2012-11-13T09:00:00Z", "2020-04-11T00:00:00Z"),  # setuptools 40.8 did not exist yet
+        ("2020-04-10T23:59:59Z", "2020-04-11T00:00:00Z"),
+        ("2020-04-11T00:00:00Z", "2020-04-11T00:00:00Z"),
+        ("2020-04-11T00:00:01Z", "2020-04-11T00:00:01Z"),
+    ],
+)
+def test_dated_install_goes_no_further_back_than_the_oldest_python(tmp_path, asked, used):
+    workspace(tmp_path)
+    docker = DatedDocker()
+    assert install("w1", tmp_path, asked, run=docker).ok
+    assert all(f"--exclude-newer {used}" in argv[argv.index("-c") + 1] for argv in docker.creates())
+
+
 @pytest.mark.parametrize("cap_date", ["", "yesterday", "2022-01-15T00:00:00Z; rm -rf /", "2022-01-15"])
 def test_dated_install_refuses_a_date_it_did_not_write(tmp_path, cap_date):
     workspace(tmp_path)

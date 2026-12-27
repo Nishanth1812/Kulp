@@ -75,6 +75,8 @@ flowchart LR
 
 **Why the environment is built without the project.** Listing the packages runs the project's own setup code, so that code could write anything into the list. Kulp accepts only lines like `six==1.14.0`, and builds the shared environment from those lines alone. A project cannot leave files behind for a later commit to pick up.
 
+**The date has a floor: April 2020.** Python 3.8 is the oldest Python here, and `uv` needs `setuptools` 40.8 (2019) to build a project that only has `setup.py`. So a commit from 2014 gets April 2020 packages, not 2014 ones. Its own code is still the 2014 code.
+
 **What a real run showed.** click 7.1.2 (April 2020) installed on Python 3.8 with `setuptools` 46.1.3 and pytest 5.4.1, and its own 278 tests passed. more-itertools 8.12 (November 2021) installed on Python 3.9, and 530 passed. The build tools were old too, so no extra constraint was needed.
 
 **Checking out old commits.** The search checks out from the folder Phase 1 made, not from GitHub (`checkout` clones a folder directly). That folder also holds the temporary revert commit, which GitHub has never seen.
@@ -161,6 +163,8 @@ The suspect is confirmed only if the test passes on one of them. A broken approx
 **Every check can be "skip" for a boring reason.** The first real run of the chain answered "skip" everywhere: the made-up package described itself in a way the `setuptools` of that month could not yet read, so it never installed. The answer "not sure" is right, but it should also say that installing failed. Task 6 has to carry that reason through.
 
 **A plain revert rejected right answers.** On the first run over real bugs, the search found the correct commit for `pyparsing` issues 695 and 618, and Kulp still answered "not sure": the reverts conflicted, mostly in the changelog. The two approximations above are the fix, and it needs both. For issue 618, "the older text wins" also removed a property a later commit had added next to the culprit's lines, and the code crashed. For issue 504, the hunks that fit were not enough.
+
+**Nothing from before 2019 could be installed.** Real runs kept reporting "N of the commits tried could not be installed". The cause was the date cap itself: it hid every `setuptools` new enough for `uv` to build with. With the floor above, releases of `click` and `sqlparse` from 2009 to 2016 install. Code that only runs on Python 2 still cannot, and counts as "skip".
 
 **Phase 1 ran a project's hooks.** While writing the git helpers we found that checking out a project could run the project's own scripts on your machine, outside Docker, on machines set up to take hooks from a project folder. A test reproduces it; `GIT_SETTINGS` now switches hooks off for every git command.
 

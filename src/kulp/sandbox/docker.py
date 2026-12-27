@@ -45,6 +45,9 @@ PYTHONS = {
     "3.8": date(2019, 10, 14),
 }
 SETTLED = timedelta(days=180)  # how long before projects can be expected to run on a new Python
+# Packages older than this are never asked for. They predate the oldest Python here, and `uv` needs
+# setuptools 40.8 (2019) to build a project that only has setup.py.
+OLDEST = f"{min(PYTHONS.values()) + SETTLED}T00:00:00Z"
 # git runs on this machine, on a stranger's repository, so none of its hooks may run.
 GIT_SETTINGS = [
     "-c", "core.hooksPath=/dev/null",
@@ -223,6 +226,7 @@ def _install_as_of(run: Callable, path: Path, image: str, cap_date: str) -> Inst
     """Install with no package newer than `cap_date`, reusing an environment with the same packages."""
     if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", cap_date):
         raise ValueError(f"Not a date: {cap_date!r}")
+    cap_date = max(cap_date, OLDEST)  # in this one format, dates sort as text
     project = _pyproject(path)
     table = project.get("project")
     requires = table.get("requires-python") if isinstance(table, dict) else None
@@ -262,7 +266,7 @@ def install(
 ) -> InstallResult:
     """Install the checkout in a container and keep the result as an image.
 
-    With `cap_date`, install as it would have been done on that day.
+    With `cap_date`, install as it would have been done on that day, or on `OLDEST` if that is later.
     """
     path = workdir / "ws" / _checked_id(workspace_id)
     if not path.is_dir():
