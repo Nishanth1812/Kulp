@@ -1,6 +1,7 @@
 """Is the bug there at a commit? No model is asked: running the test decides."""
 
 import logging
+import re
 import time
 from collections.abc import Callable
 from contextlib import suppress
@@ -33,6 +34,9 @@ def classify(runs: list[RunResult], exception_type: str | None) -> Verdict:
 
 
 NOT_INSTALLED = "it could not be installed"
+# git also prints the next commit's title, so only a whole line of its own wording counts.
+FIRST_BAD = re.compile(r"^[0-9a-f]{40,64} is the first bad commit$", re.MULTILINE)
+ONLY_SKIPPED = re.compile(r"^There are only 'skip'ped commits left", re.MULTILINE)
 
 
 def _why_skipped(runs: list[RunResult]) -> str:
@@ -68,12 +72,17 @@ def make_evaluator(deps: Deps, state: RunState, skips: list[str] | None = None) 
 
     def evaluate(sha: str, cap_date: str | None = None) -> Verdict:
         started = time.monotonic()
-        workspace = deps.sandbox.checkout(state.repo_dir, sha)
         try:
-            verdict = judge(workspace.id, sha, cap_date)
-        finally:  # a search checks dozens of commits: keep none of their checkouts or images
-            with suppress(Exception):  # failing to tidy must not replace the answer or the real error
-                deps.sandbox.remove(workspace.id)
+            workspace = deps.sandbox.checkout(state.repo_dir, sha)
+        except Exception as error:  # such as a file name this machine cannot write
+            skips.append(f"it could not be checked out: {error}")
+            verdict = "skip"
+        else:
+            try:
+                verdict = judge(workspace.id, sha, cap_date)
+            finally:  # a search checks dozens of commits: keep none of their checkouts or images
+                with suppress(Exception):  # failing to tidy must not replace the answer or the real error
+                    deps.sandbox.remove(workspace.id)
         log.info("  commit %s: %s (%.0fs)", sha[:12], verdict, time.monotonic() - started)
         return verdict
 
@@ -104,9 +113,9 @@ def bisect(repo_dir: str, good: str, bad: str, evaluate: Callable, max_steps: in
     try:
         printed = bisect_command(repo_dir, "start", "--no-checkout", bad, good)
         while True:
-            if "is the first bad commit" in printed:
+            if FIRST_BAD.search(printed):
                 return BisectResult(culprit=full_sha(repo_dir, "refs/bisect/bad"), steps=steps)
-            if "only 'skip'ped commits left" in printed:
+            if ONLY_SKIPPED.search(printed):
                 return unsure("the commits around the change were skipped, so it cannot be told which one it is")
             if len(steps) >= max_steps:
                 return unsure(f"gave up after {max_steps} checks")

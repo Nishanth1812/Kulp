@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -245,3 +246,26 @@ def test_evaluate_reports_each_commit_it_checks(state, caplog):
     caplog.set_level("INFO", logger="kulp")
     make_evaluator(deps_with(), state)(state.head_sha)
     assert f"{state.head_sha[:12]}: good" in caplog.text
+
+
+def test_a_commit_title_cannot_pass_for_the_answer(tmp_path):
+    root, shas = make_repo(tmp_path / "repo", [{"state.txt": "ok\n"}])
+    for number, state in enumerate(["ok", "ok", "broken", "broken", "broken"]):
+        write_files(root, {"state.txt": f"{state}\n", "n.txt": f"{number}\n"})
+        git(root, "add", "-A")
+        # git prints the title of the commit it moves to
+        git(root, "commit", "-m", "what is the first bad commit and only 'skip'ped commits left")
+        shas.append(git(root, "rev-parse", "HEAD"))
+
+    def evaluate(sha):
+        return "bad" if "broken" in git(root, "show", f"{sha}:state.txt") else "good"
+
+    assert bisect(str(root), shas[0], shas[-1], evaluate).culprit == shas[3]
+
+
+def test_evaluate_skips_a_commit_that_cannot_be_checked_out(state):
+    deps = deps_with()
+    deps.sandbox.checkout = Mock(side_effect=RuntimeError("invalid path 'what?.txt'"))
+    skips = []
+    assert make_evaluator(deps, state, skips)("abc123") == "skip"
+    assert "could not be checked out: invalid path" in skips[0] and deps.sandbox.removed == []

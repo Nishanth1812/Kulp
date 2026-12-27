@@ -77,7 +77,10 @@ def _call(run: Callable, argv: list[str], timeout: int | None = None, input: byt
 def _git(run: Callable, *args: str) -> str:
     code, out, err = _call(run, ["git", *GIT_SETTINGS, *args], timeout=600)
     if code:
-        raise RuntimeError(f"git {args[0]} failed: {err.strip()[-500:]}")
+        words = list(args)
+        while words[0] in ("-C", "-c"):  # name the command, not the settings before it
+            del words[:2]
+        raise RuntimeError(f"git {words[0]} failed: {err.strip()[-500:]}")
     return out.strip()
 
 
@@ -106,10 +109,14 @@ def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subproce
             _git(run, "-C", str(source), "remote", "update", "--prune")
     workspace_id = uuid.uuid4().hex[:12]
     path = workdir / "ws" / workspace_id
-    _git(run, "clone", "--local", "--", str(source), str(path))
-    _git(run, "-C", str(path), "checkout", "--detach", commit)
-    _git(run, "-C", str(path), "remote", "remove", "origin")  # its address is a folder on this machine
-    return Workspace(id=workspace_id, path=str(path), commit=_git(run, "-C", str(path), "rev-parse", "HEAD"))
+    try:
+        _git(run, "clone", "--local", "--", str(source), str(path))
+        _git(run, "-C", str(path), "checkout", "--detach", commit)
+        _git(run, "-C", str(path), "remote", "remove", "origin")  # its address is a folder on this machine
+        return Workspace(id=workspace_id, path=str(path), commit=_git(run, "-C", str(path), "rev-parse", "HEAD"))
+    except Exception:
+        shutil.rmtree(path, onexc=_force)  # nobody else learns its name, so nobody else can remove it
+        raise
 
 
 def pick_python(requires_python: str | None, commit_date: str) -> str:

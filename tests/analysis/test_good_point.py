@@ -121,3 +121,11 @@ def test_reported_release(tagged_repo, version, position):
 def test_reported_release_must_be_older_than_head(tagged_repo):
     assert reported_release(tagged_repo.path, tagged_repo.shas[1], "1.2") is None  # made later
     assert reported_release(tagged_repo.path, tagged_repo.shas[1], "1.1") is None  # it is HEAD itself
+
+
+def test_the_listed_tag_is_the_one_checked(tmp_path, monkeypatch):
+    # docs-2.0 and v2.0 carry the same number; v2.0 was made after HEAD and may already hold the fix.
+    repo = repository(tmp_path / "repo", monkeypatch, {"docs-2.0": 1, "v2.0": 4})
+    evaluate = Evaluate({repo.shas[1]: "good"})
+    assert find_good(repo.path, repo.shas[3], None, evaluate) == repo.shas[1]
+    assert repo.shas[4] not in evaluate.asked

@@ -485,3 +485,9 @@ def test_remove_of_something_already_gone_is_fine(tmp_path):
 def test_remove_refuses_a_bad_id(tmp_path, workspace_id):
     with pytest.raises(ValueError, match="workspace"):
         docker.remove(workspace_id, tmp_path, run=FakeDocker())
+
+
+def test_a_checkout_that_fails_leaves_nothing_behind(tmp_path, repo):
+    with pytest.raises(RuntimeError, match="git checkout failed"):
+        checkout(str(repo), "0" * 40, tmp_path / "work")
+    assert list((tmp_path / "work" / "ws").iterdir()) == []

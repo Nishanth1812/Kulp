@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from kulp.services.gitrepo import commit_date, release_tags, resolve_version
+from kulp.services.gitrepo import commit_date, full_sha, release_tags, resolve_version
 
 
 def _spread(tags: list[str]) -> list[str]:
@@ -32,7 +32,7 @@ def find_good(
 
     left = max_tags
     for tag in _spread(release_tags(repo_dir, head)):
-        sha = resolve_version(repo_dir, tag)
+        sha = full_sha(repo_dir, f"refs/tags/{tag}")  # this tag, not another with the same number
         if sha in tried:
             continue
         if not left:
