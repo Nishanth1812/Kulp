@@ -2,7 +2,7 @@
 
 **Goal:** name the commit that broke it, or say "not sure".
 
-**Built so far:** the questions about git history, and installing an old commit, the good/bad/skip answer for one commit, the search for a good release, the binary search, the confirm step and their place in `kulp run` (Tasks 1–6 of 7). Still to do: a trial on real regressions whose breaking commit is known.
+**Built:** all seven tasks: the questions about git history, installing an old commit, the good/bad/skip answer for one commit, the search for a good release, the binary search, the confirm step, their place in `kulp run`, and a run on seven real regressions ([results](../../evals/phase2.md)): no wrong answer with a weak or a strong model.
 
 ## The idea
 
@@ -157,6 +157,12 @@ The undone version is a new commit dated today, so it is installed with HEAD's d
 The suspect is confirmed only if the test passes on one of them. A broken approximation cannot confirm anything, so guessing here is safe: the worst outcome is still "not sure". If neither can be built, for example because a changed file was later deleted, the answer is "not sure".
 
 **What a real run showed.** On a small package with a bug planted in its sixth of eight commits, with real Docker: HEAD was bad, release 1.1 good, the search found the commit in 2 checks, and all three confirmations held. Each check took 29–90 seconds. Confirm checks two commits the search had already checked, on purpose, as a second opinion.
+
+## Trying it on real bugs
+
+[evals/run_phase2.py](../../evals/run_phase2.py) runs `kulp run` on seven real issues whose breaking commit was found by hand, and marks each answer right, wrong or not sure. It writes each result down as it arrives, so a run that is cut off continues where it stopped.
+
+The first run is what made the difference between "the parts work" and "the tool works": every unit test passed, and six of the first seven answers were "not sure". The three causes are in [the results](../../evals/phase2.md).
 
 ## Problems we hit
 
