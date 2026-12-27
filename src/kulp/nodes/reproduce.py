@@ -156,4 +156,4 @@ def reproduce(state: RunState, deps: Deps) -> dict:
     candidates = [found[1] for found in best]
     runs = [found[2] for found in best]
     return {"status": "reproduced", "reason": why, "test": test, "head_run": run,
-            "candidates": candidates, "candidate_runs": runs}
+            "candidates": candidates, "candidate_runs": runs, "doubted": not search.accepted}

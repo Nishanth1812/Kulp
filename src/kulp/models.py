@@ -87,6 +87,7 @@ class RunState(BaseModel):
     head_run: RunResult | None = None
     candidates: list[ReproTest] = []  # accepted tests, strongest evidence first
     candidate_runs: list[RunResult] = []  # how each of them failed on HEAD
+    doubted: bool = False  # the tests also fail on the release the reporter says works
     good_sha: str = ""  # a commit where the test passes
     culprit: Culprit | None = None
     suspect: Culprit | None = None  # found by the search but not confirmed

@@ -229,3 +229,21 @@ def test_the_test_that_found_a_suspect_gives_the_reason(history, flushed, monkey
     state = graph.run(URL, history_deps(history, body=f"{ALWAYS}\n{ISSUE['body']}"))
     assert state.reason == "cannot be undone" and state.test == state.candidates[1]
     assert state.head_run == state.candidate_runs[1]
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_an_answer_from_a_doubted_test_is_only_a_suspect(history, flushed, monkeypatch, flag):
+    # Every test fails on the version the reporter says worked, so the doubted one is all there is.
+    repo, shas = history
+    git(repo, "tag", "-f", "v1.1", shas[2])  # a "working" release that already holds the bug
+    if not flag:
+        git(repo, "tag", "-f", "v1.1", shas[1])
+    deps = history_deps(history, body=f"It worked in version 1.1.\n{ISSUE['body']}")
+    deps.llm.replies += ["no code"] * 16  # a doubted test sends the run back to the model
+    state = graph.run(URL, deps)
+    assert state.doubted is flag
+    assert state.status == ("not_sure" if flag else "culprit_found")
+    found = state.suspect if flag else state.culprit
+    assert found.sha == shas[2]
+    if flag:
+        assert "also fails on version 1.1" in state.reason and state.culprit is None

@@ -48,6 +48,8 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
         suspect = None
         try:
             good, sha, reason = _search(state, make_evaluator(deps, candidate, skips), skips)
+            if sha and not reason and state.doubted:  # the answer would contradict the reporter
+                reason = f"the test also fails on version {state.report.worked_in}, which the reporter says works"
             if sha and not reason:
                 return {
                     "status": "culprit_found",
