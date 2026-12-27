@@ -140,7 +140,7 @@ def worktrees(root):
 
 def test_revert_on_makes_a_commit_without_the_culprit(make_repo):
     root, shas = make_repo([{"a.txt": "good\n"}, {"a.txt": "bad\n"}, {"b.txt": "later\n"}])
-    [reverted] = revert_on(str(root), "HEAD", shas[1])  # a clean revert needs no other attempt
+    reverted = revert_on(str(root), "HEAD", shas[1])
     assert git(root, "show", f"{reverted}:a.txt") == "good"
     assert git(root, "show", f"{reverted}:b.txt") == "later"
     assert git(root, "rev-parse", "kulp-revert") == reverted  # reachable, so a clone gets it
@@ -149,42 +149,49 @@ def test_revert_on_makes_a_commit_without_the_culprit(make_repo):
     assert len(worktrees(root)) == 1
 
 
-def test_revert_conflict_falls_back_to_the_older_text(conflicting_repo):
-    [undone] = revert_on(conflicting_repo.path, "HEAD", conflicting_repo.culprit)
-    assert git(conflicting_repo.root, "show", f"{undone}:a.txt") == "1"
-    assert git(conflicting_repo.root, "rev-parse", "kulp-revert-theirs") == undone
+def test_revert_conflict_returns_none(conflicting_repo):
+    # Taking the older text instead would throw away the later change, so a passing test would prove nothing.
+    assert revert_on(conflicting_repo.path, "HEAD", conflicting_repo.culprit) is None
     assert len(worktrees(conflicting_repo.root)) == 1
 
 
-def test_revert_conflict_first_offers_only_the_hunks_that_still_fit(make_repo):
-    # A later commit added lines right next to the culprit's, and changed a second file it touched.
-    root, shas = make_repo(
-        [
-            {"code.py": "top\n\nbottom\n", "CHANGES": "1\n"},
-            {"code.py": "top\n\nbug\n\nbottom\n", "CHANGES": "2\n"},
-            {"code.py": "top\n\nlater\n\nbug\n\nbottom\n", "CHANGES": "3\n"},
-        ]
-    )
-    hunks, theirs = revert_on(str(root), "HEAD", shas[1])
-    assert git(root, "show", f"{hunks}:code.py") == "top\n\nlater\n\nbottom"  # later work is kept
-    assert git(root, "show", f"{hunks}:CHANGES") == "3"  # did not fit, left alone
-    assert git(root, "ls-tree", "--name-only", hunks).split() == ["CHANGES", "code.py"]  # no reject files
-    assert "bug" not in git(root, "show", f"{theirs}:code.py")
-    assert git(root, "rev-parse", "kulp-revert-hunks") == hunks
-    assert git(root, "rev-parse", f"{hunks}^", f"{theirs}^").split() == [shas[2]] * 2  # each starts from HEAD
+ADDED_NEXT_TO = [  # a later commit adds lines right next to the culprit's, and changes a second file it touched
+    {"code.py": "top\n\nbottom\n", "CHANGES": "1\n"},
+    {"code.py": "top\n\nbug\n\nbottom\n", "CHANGES": "2\n"},
+    {"code.py": "top\n\nlater\n\nbug\n\nbottom\n", "CHANGES": "3\n"},
+]
+
+
+@pytest.mark.parametrize("setting", [None, "diff.noprefix", "diff.mnemonicprefix", "color.diff"])
+def test_revert_conflict_undoes_only_the_hunks_that_still_fit(make_repo, setting):
+    root, shas = make_repo(ADDED_NEXT_TO)
+    if setting:  # how this machine likes to see diffs must not change what is undone
+        git(root, "config", setting, "always" if setting == "color.diff" else "true")
+    undone = revert_on(str(root), "HEAD", shas[1])
+    assert git(root, "show", f"{undone}:code.py") == "top\n\nlater\n\nbottom"  # later work is kept
+    assert git(root, "show", f"{undone}:CHANGES") == "3"  # did not fit, left alone
+    assert git(root, "ls-tree", "--name-only", undone).split() == ["CHANGES", "code.py"]  # no reject files
+    assert git(root, "rev-parse", "kulp-revert") == undone
+    assert git(root, "rev-parse", f"{undone}^") == shas[2]
     assert git(root, "rev-parse", "HEAD") == shas[2]
 
 
-def test_revert_that_cannot_be_done_gives_nothing(make_repo):
+def test_revert_of_something_already_undone_gives_head(make_repo):
+    root, shas = make_repo([{"a.txt": "good\n"}, {"a.txt": "bad\n"}, {"a.txt": "good\n"}])
+    assert revert_on(str(root), "HEAD", shas[1]) == shas[2]
+    assert len(worktrees(root)) == 1
+
+
+def test_revert_of_a_file_since_deleted_returns_none(make_repo):
     root, shas = make_repo([{"a.txt": "1\n"}, {"a.txt": "2\n"}])
     git(root, "rm", "-q", "a.txt")
     git(root, "commit", "-m", "delete it")
-    assert revert_on(str(root), "HEAD", shas[1]) == []
+    assert revert_on(str(root), "HEAD", shas[1]) is None
     assert len(worktrees(root)) == 1
 
 
 def test_revert_merge_commit_uses_first_parent(merge_repo):
-    [reverted] = revert_on(merge_repo.path, "HEAD", merge_repo.merge_sha)
+    reverted = revert_on(merge_repo.path, "HEAD", merge_repo.merge_sha)
     files = git(merge_repo.root, "ls-tree", "--name-only", reverted).split()
     assert files == ["a.txt", "c.txt"]  # the branch is gone, the other side stays
 
@@ -211,3 +218,14 @@ def test_subject_and_diff(make_repo):
 
 def test_diff_of_a_merge_shows_what_the_branch_brought_in(merge_repo):
     assert "+from the branch" in diff(merge_repo.path, merge_repo.merge_sha)
+
+
+def test_a_huge_diff_is_cut_short(make_repo):
+    root, _ = make_repo([{"a.txt": "one\n"}])
+    sha = commit(root, {"big.txt": "line\n" * 50_000})
+    assert len(diff(str(root), sha)) == 100_000
+
+
+def test_a_git_error_names_the_command(tagged_repo):
+    with pytest.raises(RuntimeError, match="git log failed"):
+        subject(tagged_repo.path, "0" * 40)

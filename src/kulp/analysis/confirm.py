@@ -10,16 +10,16 @@ def confirm(repo_dir: str, head: str, culprit: str, evaluate: Callable) -> tuple
     `head` with `culprit` undone. Otherwise (False, which of these did not hold, still a suspect):
     it is one if only the undoing could not be shown.
     """
-    undone = revert_on(repo_dir, head, culprit)  # cheap, so try it before building anything
-    if not undone:
-        return False, "the suspect could not be undone: the revert conflicts with later changes", True
     if (verdict := evaluate(culprit)) != "bad":
         return False, f'the test does not fail at the suspect (it is "{verdict}")', False
     if (verdict := evaluate(full_sha(repo_dir, f"{culprit}^"))) != "good":
         return False, f'the test does not pass just before the suspect (it is "{verdict}")', False
-    # A revert commit was made today; its packages must be those of HEAD.
-    date = commit_date(repo_dir, head)
-    for commit in undone:
-        if (verdict := evaluate(commit, cap_date=date)) == "good":
-            return True, "", False
-    return False, f'the test does not pass with the suspect undone (it is "{verdict}")', True
+    undone = revert_on(repo_dir, head, culprit)
+    if undone is None:
+        return False, "the suspect could not be undone: the revert conflicts with later changes", True
+    if undone == full_sha(repo_dir, head):
+        return False, "the suspect is already undone on HEAD, so it is not what breaks it now", False
+    # The revert commit was made today; its packages must be those of HEAD.
+    if (verdict := evaluate(undone, cap_date=commit_date(repo_dir, head))) != "good":
+        return False, f'the test does not pass with the suspect undone (it is "{verdict}")', True
+    return True, "", False

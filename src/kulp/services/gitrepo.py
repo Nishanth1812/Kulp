@@ -11,6 +11,10 @@ from kulp.sandbox.docker import GIT_SETTINGS, _call, _git
 # A final release: 1, v1.2.3, or with a name first (pyparsing_3.0.9). Anything else (rc1, post1, "latest") is left out.
 RELEASE = re.compile(r"(?:[A-Za-z][A-Za-z_-]*[_-])?v?(\d+(?:\.\d+)*)")
 
+# This machine's own diff settings must not change what a diff says.
+PLAIN = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
+MAX_DIFF = 100_000  # characters kept for showing: a commit that copies in a library is huge
+
 # For the one commit made here. `_git` has already switched hooks off.
 IDENTITY = [
     "-c", "commit.gpgsign=false",
@@ -96,41 +100,34 @@ def _succeeds(repo_dir: str, *args: str) -> bool:
     return True
 
 
-def revert_on(repo_dir: str, head: str, culprit: str) -> list[str]:
-    """Commits that are `head` with `culprit` undone, best first. Empty if it cannot be undone.
+def revert_on(repo_dir: str, head: str, culprit: str) -> str | None:
+    """A commit that is `head` with `culprit` undone; `head` itself if nothing is left to undo;
+    None if later changes are in the way.
 
-    A clean revert is the only one needed. When later changes conflict with it there are two
-    approximations, and only the test can say whether one of them works: the culprit's hunks that
-    still fit, and a revert that takes the older text wherever the two clash.
+    When a clean revert conflicts, only the culprit's hunks that still fit are undone. Later work is
+    never overwritten: a test that passed because of that would prove nothing about the culprit.
     """
     merge = len(_run(repo_dir, "rev-list", "--parents", "-n", "1", culprit, "--").split()) > 2
-    revert = ["revert", "--no-edit", *(["-m", "1"] if merge else [])]
-    head = full_sha(repo_dir, head)  # a name like HEAD would move with the first attempt's commit
+    head = full_sha(repo_dir, head)
     with tempfile.TemporaryDirectory() as temp:
         tree, patch = os.path.join(temp, "revert"), os.path.join(temp, "culprit.patch")
         _run(repo_dir, "worktree", "add", "--detach", tree, head)  # the checkout itself is not touched
-
-        def kept(branch: str) -> str:
-            sha = _run(tree, "rev-parse", "HEAD")
-            _run(repo_dir, "update-ref", f"refs/heads/{branch}", sha)  # so a clone gets it
-            return sha
-
         try:
-            if _succeeds(tree, *revert, culprit):
-                return [kept("kulp-revert")]
-            found = []
-            _run(tree, "reset", "--hard", head)
-            _run(tree, "diff", "--binary", "--no-ext-diff", "--no-textconv", f"--output={patch}", f"{culprit}^", culprit)
-            _succeeds(tree, "apply", "-R", "-C1", "--reject", patch)  # "fails" if any hunk did not fit
-            _run(tree, "clean", "-fq", "--", "*.rej")
-            _run(tree, "add", "-A")
-            if not _succeeds(tree, "diff", "--cached", "--quiet"):  # something was undone
+            if not _succeeds(tree, "revert", "--no-edit", *(["-m", "1"] if merge else []), culprit):
+                if _succeeds(tree, "diff", "--quiet", "HEAD"):  # the revert changed nothing
+                    return head
+                _run(tree, "reset", "--hard", head)
+                _run(tree, "diff", "--binary", *PLAIN, f"--output={patch}", f"{culprit}^", culprit)
+                # It "fails" if any hunk did not fit; the ones that did are still undone.
+                _succeeds(tree, "apply", "-R", "-C1", "--reject", "--whitespace=nowarn", patch)
+                _run(tree, "clean", "-fq", "--", "*.rej")
+                _run(tree, "add", "-A")
+                if _succeeds(tree, "diff", "--cached", "--quiet"):  # none fitted
+                    return None
                 _run(tree, "commit", "-m", "Undo what still fits")
-                found.append(kept("kulp-revert-hunks"))
-            _run(tree, "reset", "--hard", head)
-            if _succeeds(tree, *revert, "-X", "theirs", culprit):
-                found.append(kept("kulp-revert-theirs"))
-            return found
+            reverted = _run(tree, "rev-parse", "HEAD")
+            _run(repo_dir, "update-ref", "refs/heads/kulp-revert", reverted)  # so a clone gets it
+            return reverted
         finally:
             _run(repo_dir, "worktree", "remove", "--force", tree)
 
@@ -141,4 +138,4 @@ def subject(repo_dir: str, sha: str) -> str:
 
 def diff(repo_dir: str, sha: str) -> str:
     """What the commit changed; for a merge, what it brought in."""
-    return _run(repo_dir, "show", "--format=", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", sha, "--")
+    return _run(repo_dir, "show", "--format=", "--diff-merges=first-parent", *PLAIN, sha, "--")[:MAX_DIFF]

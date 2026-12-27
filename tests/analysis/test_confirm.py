@@ -88,32 +88,28 @@ def test_any_check_failing_is_not_confirmed(broken_repo, check, verdict, words):
     assert suspect is (check == "reverted")
 
 
-def test_revert_conflict_is_confirmed_by_an_approximate_undo(tmp_path, monkeypatch):
-    repo = repository(tmp_path / "repo", ["ok", "broken", "broken still"], monkeypatch)
-    assert confirm(repo.path, "HEAD", repo.shas[1], Evaluate(repo.root)) == (True, "", False)
+def test_a_later_cause_of_the_same_failure_is_not_blamed_on_the_suspect(tmp_path, monkeypatch):
+    # Broken, fixed, broken again: the search may land on the first break, but the last one is the cause now.
+    repo = repository(tmp_path / "repo", ["ok", "broken", "ok", "broken again"], monkeypatch)
+    ok, reason, _ = confirm(repo.path, "HEAD", repo.shas[1], Evaluate(repo.root))
+    assert not ok and "undone" in reason
 
 
-@pytest.mark.parametrize("works, confirmed", [(1, True), (2, True), (None, False)])
-def test_each_way_of_undoing_is_tried_until_one_passes(broken_repo, monkeypatch, works, confirmed):
-    monkeypatch.setattr("kulp.analysis.confirm.revert_on", lambda *_: ["first", "second"])
-    monkeypatch.setattr("kulp.analysis.confirm.commit_date", lambda *_: "date")
-    asked = []
-
-    def evaluate(sha, cap_date=None):
-        if sha in ("first", "second"):
-            asked.append(sha)
-            return "good" if len(asked) == works else "skip"
-        return "bad" if sha == broken_repo.culprit else "good"
-
-    ok, reason, _ = confirm(broken_repo.path, broken_repo.head, broken_repo.culprit, evaluate)
-    assert ok is confirmed
-    assert asked == ["first", "second"][: works or 2]
-    assert confirmed or ("undone" in reason and "skip" in reason)
-
-
-def test_a_suspect_that_cannot_be_undone_is_not_confirmed(broken_repo, monkeypatch):
-    monkeypatch.setattr("kulp.analysis.confirm.revert_on", lambda *_: [])
+def test_a_suspect_that_cannot_be_undone_is_still_named(broken_repo, monkeypatch):
+    monkeypatch.setattr("kulp.analysis.confirm.revert_on", lambda *_: None)
     evaluate = Evaluate(broken_repo.root)
     ok, reason, suspect = confirm(broken_repo.path, broken_repo.head, broken_repo.culprit, evaluate)
     assert not ok and "revert conflicts" in reason and suspect
-    assert evaluate.asked == []  # nothing was built
+    assert evaluate.asked == [broken_repo.culprit, broken_repo.parent]  # it still has to hold up
+
+
+def test_a_suspect_already_undone_is_not_the_cause(tmp_path):
+    # The second commit is undone by the third; whatever breaks HEAD now came later.
+    commits = [{"a.txt": "1\n"}, {"a.txt": "2\n"}, {"a.txt": "1\n"}, {"b.txt": "breaks\n"}]
+    root, shas = make_repo(tmp_path / "repo", commits)
+
+    def evaluate(sha, cap_date=None):
+        return "good" if sha == shas[0] else "bad"
+
+    ok, reason, suspect = confirm(str(root), "HEAD", shas[1], evaluate)
+    assert not ok and "already undone" in reason and not suspect
