@@ -55,6 +55,15 @@ def test_not_sure_says_why_still_prints_the_test_and_exits_2(monkeypatch, capsys
     assert "Not sure: the test is flaky" in out and "    boom()" in out and "Culprit" not in out
 
 
+def test_an_unconfirmed_suspect_is_printed_but_the_exit_code_stays_2(monkeypatch, capsys):
+    suspect = Culprit(sha="0123456789abcdef", subject="Rename separate()", diff="+x")
+    answers(monkeypatch, status="not_sure", reason="cannot be undone", suspect=suspect, head_sha="abc123", test=TEST)
+    assert cli.main(["run", "https://github.com/o/r/issues/7"]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("Not sure: cannot be undone\nSuspect, not confirmed: 0123456789ab Rename separate()\n")
+    assert "Culprit:" not in out
+
+
 def test_cli_exit_code_and_message_when_not_reproduced(monkeypatch, capsys):
     answers(monkeypatch, status="not_reproduced", reason="test passed")
     assert cli.main(["run", URL]) == 2

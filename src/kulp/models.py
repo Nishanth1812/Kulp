@@ -89,3 +89,4 @@ class RunState(BaseModel):
     candidate_runs: list[RunResult] = []  # how each of them failed on HEAD
     good_sha: str = ""  # a commit where the test passes
     culprit: Culprit | None = None
+    suspect: Culprit | None = None  # found by the search but not confirmed

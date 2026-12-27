@@ -31,6 +31,8 @@ def _report(state: RunState) -> int:
     if state.status in ("culprit_found", "not_sure"):
         found = state.culprit
         answer = f"Culprit: {found.sha[:12]} {found.subject}" if found else f"Not sure: {state.reason}"
+        if maybe := state.suspect:
+            answer += f"\nSuspect, not confirmed: {maybe.sha[:12]} {maybe.subject}"
         _show(f"{answer}\nCommit: {state.head_sha}\nTest ({state.test.path}):\n\n{state.test.code}")
         return 0 if found else 2
     if state.status == "not_reproduced":

@@ -205,3 +205,27 @@ def test_progress_is_reported_stage_by_stage(history, flushed, caplog):
     stages = ["Reading the issue", "Reproducing", "Checking the test on HEAD", "Looking for a release",
               "Binary search", "Confirming"]
     assert [told.index(stage) for stage in stages] == sorted(told.index(stage) for stage in stages)
+
+
+def test_a_test_failing_on_the_reported_working_version_is_set_aside(history, flushed):
+    repo, shas = history
+    body = f"It worked in version 1.0.\n{ALWAYS}\n{ISSUE['body']}"
+    state = graph.run(URL, history_deps(history, body=body))
+    assert state.report.worked_in == "1.0" and len(state.candidates) == 1
+    assert (state.status, state.culprit.sha) == ("culprit_found", shas[2])
+
+
+@pytest.mark.parametrize("stands", [True, False])
+def test_an_unconfirmed_suspect_is_named_only_if_it_stands(history, flushed, monkeypatch, stands):
+    monkeypatch.setattr("kulp.nodes.culprit.confirm", lambda *args: (False, "cannot be undone", stands))
+    repo, shas = history
+    state = graph.run(URL, history_deps(history))
+    assert (state.status, state.culprit) == ("not_sure", None) and state.reason == "cannot be undone"
+    assert (state.suspect.sha if state.suspect else None) == (shas[2] if stands else None)
+
+
+def test_the_test_that_found_a_suspect_gives_the_reason(history, flushed, monkeypatch):
+    monkeypatch.setattr("kulp.nodes.culprit.confirm", lambda *args: (False, "cannot be undone", True))
+    state = graph.run(URL, history_deps(history, body=f"{ALWAYS}\n{ISSUE['body']}"))
+    assert state.reason == "cannot be undone" and state.test == state.candidates[1]
+    assert state.head_run == state.candidate_runs[1]
