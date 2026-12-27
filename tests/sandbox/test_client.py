@@ -21,6 +21,7 @@ def test_checkout_returns_model(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setenv("KULP_WORKDIR", str(tmp_path))
     monkeypatch.setattr(docker, "checkout", lambda *a: seen.append(a) or Workspace(id="w", path="p", commit="abc"))
+    monkeypatch.setattr(docker, "remove", lambda *a: None)
     with Sandbox(server) as sb:
         assert sb.checkout("u", "abc") == Workspace(id="w", path="p", commit="abc")
     assert seen == [("u", "abc", tmp_path)]
@@ -106,3 +107,35 @@ def test_remove_passes_the_workspace_on(monkeypatch):
     with Sandbox(server) as sb:
         sb.remove("w")
     assert seen == ["w"]
+
+
+def fake_checkouts(monkeypatch, remove):
+    ids = iter(["a", "b"])
+    monkeypatch.setattr(docker, "checkout", lambda *a: Workspace(id=next(ids), path="p", commit="abc"))
+    monkeypatch.setattr(docker, "remove", remove)
+
+
+def test_what_was_not_removed_is_removed_on_leaving(monkeypatch):
+    removed = []
+    fake_checkouts(monkeypatch, lambda *a: removed.append(a[0]))
+    with Sandbox(server) as sb:
+        sb.checkout("u", "abc"), sb.checkout("u", "abc")
+        sb.remove("a")
+    assert removed == ["a", "b"]
+
+
+def test_leftovers_are_removed_when_the_run_crashes(monkeypatch):
+    removed = []
+    fake_checkouts(monkeypatch, lambda *a: removed.append(a[0]))
+    with pytest.raises(KeyError, match="mine"), Sandbox(server) as sb:
+        sb.checkout("u", "abc")
+        raise KeyError("mine")
+    assert removed == ["a"]
+
+
+def test_failing_to_remove_a_leftover_does_not_fail_the_run(monkeypatch):
+    tried = []
+    fake_checkouts(monkeypatch, lambda *a: tried.append(a[0]) or boom())
+    with Sandbox(server) as sb:
+        sb.checkout("u", "abc"), sb.checkout("u", "abc")
+    assert sorted(tried) == ["a", "b"]  # one failure does not stop the others
