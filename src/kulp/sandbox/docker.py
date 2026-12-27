@@ -57,10 +57,19 @@ GIT_SETTINGS = [
     "-c", "core.logAllRefUpdates=false",
 ]  # fmt: skip
 
-# $1 is the test path, $2 says whether to write stdin there first, $3 separates the log from the report.
+LIMIT_PLUGIN = Path(__file__).with_name("limit_plugin.py").read_text(encoding="utf-8")
+
+# $1 is the test path, $2 says whether to write stdin there first, $3 separates the log from the report,
+# and $4, when given, is a pytest plugin to run with.
 TEST_SCRIPT = """
 if [ "$2" = write ]; then mkdir -p "$(dirname "$1")" && cat > "$1" || exit 70; fi
-/env/bin/python -m pytest -q --tb=long -p no:cacheprovider --continue-on-collection-errors \\
+plugin=
+if [ -n "$4" ]; then
+  mkdir -p /tmp/kulp && printf '%s' "$4" > /tmp/kulp/limit_plugin.py
+  export PYTHONPATH=/tmp/kulp
+  plugin="-p limit_plugin"
+fi
+/env/bin/python -m pytest -q --tb=long -p no:cacheprovider --continue-on-collection-errors $plugin \\
     --junitxml=/tmp/report.xml "$1" > /tmp/log 2>&1
 tail -c 4000 /tmp/log
 echo
@@ -343,6 +352,8 @@ def run_test(
         "docker", "run", "--rm", "-i", "--pull", "never", "--name", name, "--network", "none", *LIMITS,
         "-w", "/src", f"kulp-ws:{_checked_id(workspace_id)}",
         "sh", "-c", TEST_SCRIPT, "sh", path, "keep" if code is None else "write", marker,
+        # Only for the whole suite: a new test that hangs may be showing a bug that hangs.
+        *([LIMIT_PLUGIN] if path == "." else []),
     ]  # fmt: skip
     try:
         _, out, err = _call(run, argv, timeout=timeout_s, input=None if code is None else code.encode())

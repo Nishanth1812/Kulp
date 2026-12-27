@@ -75,7 +75,10 @@ class FakeDocker:
             with tarfile.open(fileobj=kwargs["stdin"], mode="r|") as tar:
                 entries = {m.name: (m, tar.extractfile(m).read() if m.isreg() else b"") for m in tar}
             self.copies.append((argv[-1].partition(":")[2], entries))
-        out = f"the log\n{argv[-1]}\n{self.xml}".encode() if step == "run" else b""
+        out = b""
+        if step == "run":
+            marker = argv[argv.index("write" if "write" in argv else "keep") + 1]
+            out = f"the log\n{marker}\n{self.xml}".encode()
         return subprocess.CompletedProcess(argv, 0, out, b"")
 
     def argv(self, step):
@@ -109,6 +112,14 @@ def test_run_test_without_code_runs_the_suite(tmp_path):
     docker = FakeDocker()
     assert run_test("w1", ".", None, tmp_path, run=docker).outcome == "passed"
     assert docker.calls[0][1]["stdin"] == subprocess.DEVNULL
+
+
+@pytest.mark.parametrize("path, limited", [(".", True), ("tests/test_kulp_1.py", False)])
+def test_only_the_whole_suite_gets_a_time_limit_per_test(tmp_path, path, limited):
+    # A new test that hangs may be showing a bug that hangs, so it is left to the run's own timeout.
+    docker_ = FakeDocker()
+    run_test("w1", path, None, tmp_path, run=docker_)
+    assert ("def _too_slow" in docker_.argv("run")[-1]) == limited
 
 
 @pytest.mark.parametrize(
