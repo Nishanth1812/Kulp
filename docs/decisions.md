@@ -26,6 +26,7 @@ Each entry: what was chosen, what else was possible, and why.
 | Python 3.14 is not offered to old commits | Listing it as the plan did | The `uv` in the image can only fetch a beta of it |
 | Releases are tried in growing steps (1st, 2nd, 4th, 8th...) and then the oldest | The newest ten, one by one, as the plan had it | Each check takes minutes, and projects that release often put ten releases within a few months |
 | Git commands on the checkout run with hooks switched off | Trusting the machine's git setup | The repository is a stranger's and these commands run outside Docker |
+| A suspect whose revert conflicts is undone approximately, two ways, and the test decides | Answering "not sure" on any conflict | Real commits also edit changelogs and version numbers, so plain reverts often conflict; an approximation that does not work cannot confirm anything |
 
 The full list with the reasoning behind each is in the [plan overview](superpowers/plans/2026-12-21-kulp-overview.md).
 

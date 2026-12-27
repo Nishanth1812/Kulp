@@ -39,7 +39,7 @@ While it works, `kulp run` prints a line for each stage and for each commit chec
 | `release_tags` | which releases existed at this commit, newest first | finding one where the test passes |
 | `resolve_version` | which commit is "version 1.1" | trying what the reporter says worked, first |
 | `merge_base` | where two branches split | a good release that is on another branch |
-| `revert_on` | this code with one commit undone | confirming the suspect |
+| `revert_on` | this code with one commit undone, in up to two ways | confirming the suspect |
 | `commit_date` | when a commit was made | installing packages as of that day |
 | `subject`, `diff` | what the commit says and changes | showing the answer |
 
@@ -47,11 +47,11 @@ While it works, `kulp run` prints a line for each stage and for each commit chec
 
 Choices worth knowing:
 
-- Only final releases count: `1.2`, `v1.2.3`. A release candidate or a tag like `latest` is left out.
+- Only final releases count: `1.2`, `v1.2.3`, or with a name first, such as `pyparsing_3.0.9`. A release candidate or a tag like `latest` is left out.
 - Releases are ordered by their numbers, so `1.10` is newer than `1.9`.
 - Releases made after the commit under test are left out. Without that, a run on an old commit could pick a "good" release that already contains the fix.
 - A version the reporter names is looked up among real tags. Anything else, including text that is not a version, gives no answer.
-- `revert_on` works in a temporary second checkout (a git *worktree*), so the main one never changes. The result is kept on a branch named `kulp-revert`, so a later copy of the repository still has it.
+- `revert_on` works in a temporary second checkout (a git *worktree*), so the main one never changes. Each result is kept on a branch (`kulp-revert...`), so a later copy of the repository still has it.
 
 **The repository is a stranger's, and this code runs on your machine, not in Docker.** Git can run scripts called *hooks* at points such as checkout and commit. Some machines are set up to take hooks from a folder inside the project, which would let the project run code on your computer. Every call here switches hooks off.
 
@@ -145,13 +145,22 @@ The binary search gives one commit. `confirm` in [analysis/confirm.py](../../src
 
 The third is the strongest. Say a library released a breaking change around the same days: the commit before passes and the suspect fails, because each is installed as of its own date. Undoing the commit on today's code does not fix that, so the answer is "not sure".
 
-The undone version is a new commit dated today, so it is installed with HEAD's date. If undoing it conflicts with later changes, the answer is also "not sure".
+The undone version is a new commit dated today, so it is installed with HEAD's date.
+
+**When later changes are in the way.** A plain revert stops with a conflict if newer work touched the same lines, or merely the same changelog. Kulp then builds two approximations and runs the test on each:
+
+1. **Only the hunks that still fit.** A *hunk* is one changed block of a file. Each block of the suspect is undone on its own; blocks that no longer fit are left as they are.
+2. **The older text wins.** `git revert -X theirs` takes the code from before the suspect wherever the two clash.
+
+The suspect is confirmed only if the test passes on one of them. A broken approximation cannot confirm anything, so guessing here is safe: the worst outcome is still "not sure". If neither can be built, for example because a changed file was later deleted, the answer is "not sure".
 
 **What a real run showed.** On a small package with a bug planted in its sixth of eight commits, with real Docker: HEAD was bad, release 1.1 good, the search found the commit in 2 checks, and all three confirmations held. Each check took 29–90 seconds. Confirm checks two commits the search had already checked, on purpose, as a second opinion.
 
 ## Problems we hit
 
 **Every check can be "skip" for a boring reason.** The first real run of the chain answered "skip" everywhere: the made-up package described itself in a way the `setuptools` of that month could not yet read, so it never installed. The answer "not sure" is right, but it should also say that installing failed. Task 6 has to carry that reason through.
+
+**A plain revert rejected right answers.** On the first run over real bugs, the search found the correct commit for `pyparsing` issues 695 and 618, and Kulp still answered "not sure": the reverts conflicted, mostly in the changelog. The two approximations above are the fix, and it needs both. For issue 618, "the older text wins" also removed a property a later commit had added next to the culprit's lines, and the code crashed. For issue 504, the hunks that fit were not enough.
 
 **Phase 1 ran a project's hooks.** While writing the git helpers we found that checking out a project could run the project's own scripts on your machine, outside Docker, on machines set up to take hooks from a project folder. A test reproduces it; `GIT_SETTINGS` now switches hooks off for every git command.
 
