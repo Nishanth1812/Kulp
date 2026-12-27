@@ -1,6 +1,6 @@
 # Phase 2 run on real regressions
 
-Run on 2026-12-26 and 2026-12-27.
+Run on 2026-12-27, on the code as reviewed.
 
 | | Model (OpenRouter, free tier) |
 |---|---|
@@ -13,39 +13,40 @@ Run on 2026-12-26 and 2026-12-27.
 
 ## Results
 
+"Suspect" counts as not sure: Kulp said it could not confirm, and named the commit. Every suspect below is the correct commit.
+
 | Issue | Weak | Strong |
 |---|---|---|
-| [pyparsing#695](https://github.com/pyparsing/pyparsing/issues/695) | right (7 min) | right (7 min) |
-| [pyparsing#618](https://github.com/pyparsing/pyparsing/issues/618) | right (6 min) | right (6 min) |
-| [pyparsing#504](https://github.com/pyparsing/pyparsing/issues/504) | right (10 min) | not sure: no failing test |
-| [pyparsing#548](https://github.com/pyparsing/pyparsing/issues/548) | not sure: no failing test | right (16 min) |
-| [sqlparse#826](https://github.com/andialbrecht/sqlparse/issues/826) | not sure: faulty test | right (10 min) |
-| [click#1980](https://github.com/pallets/click/issues/1980) | not sure: faulty test | not sure: cannot be undone |
-| [marshmallow#2915](https://github.com/marshmallow-code/marshmallow/issues/2915) | right (8 min) | right (5 min) |
-| **Total** | **4 right, 0 wrong, 3 not sure** | **5 right, 0 wrong, 2 not sure** |
+| [pyparsing#695](https://github.com/pyparsing/pyparsing/issues/695) | right (6 min) | right (8 min) |
+| [pyparsing#618](https://github.com/pyparsing/pyparsing/issues/618) | suspect (5 min) | suspect (4 min) |
+| [pyparsing#504](https://github.com/pyparsing/pyparsing/issues/504) | suspect (14 min) | no failing test |
+| [pyparsing#548](https://github.com/pyparsing/pyparsing/issues/548) | no failing test | right (8 min) |
+| [sqlparse#826](https://github.com/andialbrecht/sqlparse/issues/826) | right (6 min) | right (9 min) |
+| [click#1980](https://github.com/pallets/click/issues/1980) | suspect (16 min) | suspect (22 min) |
+| [marshmallow#2915](https://github.com/marshmallow-code/marshmallow/issues/2915) | right (4 min) | right (3 min) |
+| **Right / wrong / not sure** | **3 / 0 / 4** | **4 / 0 / 3** |
 
-Between them the two models solved six of the seven.
+Between them the two models got four of the seven right, and every one of the seven was named correctly by at least one of them.
 
-## What the run found, and the changes
+## Why three stay unconfirmed
+
+To confirm a commit, Kulp undoes it on the latest code and the test must pass. On pyparsing#618, pyparsing#504 and click#1980 later work is built on the commit, so it cannot be taken out cleanly.
+
+## What the runs and two reviews changed
 
 | Problem | Effect | Change |
 |---|---|---|
 | Release tags such as `pyparsing_3.0.9` were not recognised | No older release to start from | A name may come before the version number |
-| A clean revert often conflicts, mostly in the changelog | The correct commit was found, then rejected. Six of the first seven answers were "not sure" | Two approximate ways to undo it; the test must pass on one |
 | `uv` asks for `setuptools` 40.8 (2019) to build a `setup.py` project, and the date cap hid it | No release from before 2019 could be installed | Packages are never older than April 2020 |
+| A clean revert often conflicts, mostly in the changelog | Correct commits were found, then rejected | On a clash the later text is kept and the rest undone |
+| The weak model wrote tests that fail on every version | No release passed them | A test that also fails on the reporter's working version is set aside |
+| Two earlier ways of forcing a revert through | Each named a wrong commit in a history built to catch it | Removed |
 
-Each change has a unit test.
-
-## Still "not sure", and why
-
-- **The weak model's faulty tests (sqlparse#826, click#1980).** One test converts a value twice by itself and so always fails. The other checks extra details that no release satisfies. Kulp accepted both, because they fail today. No release passes them, so the answer is "not sure". On sqlparse#826 the reporter named a working version, and a test that fails there could be thrown out at once.
-- **No usable test (pyparsing#504 strong, pyparsing#548 weak).** All 8 attempts were rejected. The two models failed on different issues.
-- **click#1980, strong model.** The search found the right commit, which fails and whose parent passes. Too much was built on it during the following year: both ways of undoing it give code that crashes. The third check cannot be made.
+An earlier run scored 4 (weak) and 5 (strong) right. Three of those answers came from the two forced reverts, so they are not counted on any more.
 
 ## Limits of this run
 
 - Seven cases, four of them from one project, all pure Python.
 - One run per case and model. A model's test differs from run to run.
-- The strong model's pyparsing#548 answer is from the first run. The other answers are from the rerun after the revert change.
-- The install change was made after the weak model's run had finished, and while the strong model was on click#1980. The weak model's three "not sure" cases were not run again.
-- Time per case was not measured on an idle machine: both models ran at once.
+- Both models ran at once, so times are not from an idle machine.
+- Zero wrong answers in 14 runs does not show that a wrong answer is impossible. A commit that is redone later in a different way could still be named.
