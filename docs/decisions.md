@@ -30,7 +30,7 @@ Each entry: what was chosen, what else was possible, and why.
 | A test that fails the same way on the release the reporter says works is set aside | Accepting every test that fails today | Running it tells a faulty test from a real one without a model; if nothing else turns up it is still used, because reporters can be wrong |
 | An answer from a test that also fails on the reporter's working version is only a suspect | Naming it as the culprit | It contradicts the report, and such a test is often faulty |
 | A commit that passes the first two checks but not the third is shown as an unconfirmed suspect | Saying only "not sure" | It is a useful lead, and the label and exit code keep it apart from an answer |
-| A suspect whose revert conflicts is undone hunk by hunk, keeping what does not fit | Answering "not sure" on any conflict, or letting the older text win | Real commits also edit changelogs and version numbers, so plain reverts often conflict; overwriting later work could make the test pass for the wrong reason |
+| A suspect whose revert conflicts is reverted again keeping the later text (`-X ours`) | Letting the older text win, or applying the commit's hunks wherever they fit | Plain reverts often conflict over changelogs; both alternatives confirmed a wrong commit in the review, so more cases stay "suspect" instead |
 
 The full list with the reasoning behind each is in the [plan overview](superpowers/plans/2026-12-21-kulp-overview.md).
 

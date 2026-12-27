@@ -149,11 +149,9 @@ The third is the strongest. Say a library released a breaking change around the 
 
 The undone version is a new commit dated today, so it is installed with HEAD's date.
 
-**When later changes are in the way.** A plain revert stops with a conflict if newer work touched the same lines, or merely the same changelog. Kulp then undoes only the *hunks* that still fit (a hunk is one changed block of a file) and leaves the rest as they are.
+**When later changes are in the way.** A plain revert stops with a conflict if newer work touched the same lines, or merely the same changelog. Kulp then tries once more with `git revert -X ours`: where the two clash the later text stays, and the rest of the suspect is undone. The test decides whether what was undone was enough. If nothing can be undone, the answer is "not sure". If there is nothing left to undo because the commit was already reverted, it is not the cause.
 
-It never takes the older text where the two clash. That would also throw away the later change, and if the later change were the real cause, the test would pass and Kulp would blame the wrong commit.
-
-If none of the hunks fits, the answer is "not sure". If there turns out to be nothing left to undo, because the commit was already reverted, it is not the cause.
+**Why nothing cleverer.** Two ways of forcing a revert through were tried, and each named a wrong commit in a history built to catch it (see below). A revert that keeps later text is a *three-way merge*: it compares the common starting point with both sides, so a change can only land where that code now is, and it never overwrites newer work.
 
 **A suspect that could not be confirmed.** When the first two checks hold and only the third does not, the answer is still "not sure", and the commit is printed as `Suspect, not confirmed`. It may well be right: too much was built on it to take it out. It may also be wrong, as in the library example above, so nothing later treats it as an answer.
 
@@ -171,9 +169,14 @@ The first run is what made the difference between "the parts work" and "the tool
 
 **Every check can be "skip" for a boring reason.** The first real run of the chain answered "skip" everywhere: the made-up package described itself in a way the `setuptools` of that month could not yet read, so it never installed. The answer "not sure" is right, but it should also say that installing failed. Task 6 has to carry that reason through.
 
-**A plain revert rejected right answers.** On the first run over real bugs, the search found the correct commit for `pyparsing` issues 695 and 618, and Kulp still answered "not sure": the reverts conflicted, mostly in the changelog. Undoing the hunks that fit is the fix.
+**A plain revert rejected right answers.** On the first run over real bugs, the search found the correct commit for `pyparsing` issues 695 and 618, and Kulp still answered "not sure": the reverts conflicted, mostly in the changelog.
 
-**The next fix named wrong commits.** A second way of undoing, `git revert -X theirs`, was added for one more case (issue 504). The review then built a history where a bug is introduced, fixed and introduced again, and Kulp confidently named the first one: taking the older text had removed the later break along with it. It is gone, and 504 is a suspect again.
+**Two fixes that named wrong commits.** The review of this phase broke both with a bug that is introduced, fixed and introduced again:
+
+- `git revert -X theirs` (the older text wins) removed the later break along with the suspect, so the test passed and the first, long-fixed commit was named.
+- Reverse-applying the commit's hunks with `git apply` was worse to spot: `git apply` searches for a place where a hunk fits, and put a removed line back into a different function, the one that was really broken.
+
+Both are gone. `-X ours` rescues issue 695. Issues 618 and 504 are suspects: correct ones, but Kulp cannot show it.
 
 **Nothing from before 2019 could be installed.** Real runs kept reporting "N of the commits tried could not be installed". The cause was the date cap itself: it hid every `setuptools` new enough for `uv` to build with. With the floor above, releases of `click` and `sqlparse` from 2009 to 2016 install. Code that only runs on Python 2 still cannot, and counts as "skip".
 
