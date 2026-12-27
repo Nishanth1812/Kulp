@@ -172,3 +172,57 @@ def test_the_model_sees_the_reporters_own_code_as_well_as_the_summary(tmp_path):
     state.report.body = "```python\nclass AllowedKeys(set):\n    def __call__(self, key): ...\n```"
     reproduce(state, deps)
     assert "def __call__(self, key)" in deps.llm.prompts[0] and "Expected: nothing" in deps.llm.prompts[0]
+
+
+def working_release(monkeypatch, *verdicts):
+    """A release the reporter says works; each accepted test gets the next verdict there."""
+    verdicts, asked = list(verdicts), []
+    monkeypatch.setattr("kulp.nodes.reproduce.reported_release", lambda repo, head, version: version and "old")
+
+    def make_evaluator(deps, state):
+        def evaluate(sha):
+            asked.append(sha)
+            verdict = verdicts.pop(0) if len(verdicts) > 1 else verdicts[0]
+            if isinstance(verdict, Exception):
+                raise verdict
+            return verdict
+
+        return evaluate
+
+    monkeypatch.setattr("kulp.nodes.reproduce.make_evaluator", make_evaluator)
+    return asked
+
+
+def test_a_test_that_also_fails_where_it_worked_is_replaced(tmp_path, monkeypatch):
+    asked = working_release(monkeypatch, "bad", "good")
+    state, deps = setup(tmp_path, [MATCH], worked_in="1.0")
+    out = reproduce(state, deps)
+    assert ["test_0" in test.code for test in out["candidates"]] == [False, False, False]
+    assert "test_1" in out["test"].code and asked == ["old"] * 4
+    assert "also fails on version 1.0" in deps.llm.prompts[2]  # the model is told why: after its YES votes
+
+
+def test_tests_that_all_fail_where_it_worked_are_still_used(tmp_path, monkeypatch):
+    working_release(monkeypatch, "bad")  # the reporter may be wrong about the version
+    state, deps = setup(tmp_path, [MATCH], worked_in="1.0")
+    out = reproduce(state, deps)
+    assert out["status"] == "reproduced" and len(out["candidates"]) == 3 and "test_0" in out["test"].code
+
+
+@pytest.mark.parametrize("verdict", ["good", "skip", RuntimeError("docker is gone")])
+def test_only_the_same_failure_on_the_working_release_counts_against_a_test(tmp_path, monkeypatch, verdict):
+    working_release(monkeypatch, verdict)
+    state, deps = setup(tmp_path, [MATCH], worked_in="1.0")
+    out = reproduce(state, deps)
+    assert "test_0" in out["test"].code and len(out["candidates"]) == 3
+
+
+def test_without_a_working_version_nothing_more_is_run(tmp_path, monkeypatch):
+    asked = working_release(monkeypatch, "bad")
+    state, deps = setup(tmp_path, [MATCH])
+    assert reproduce(state, deps)["status"] == "reproduced" and asked == []
+
+
+def test_a_checkout_that_git_cannot_read_skips_the_check(tmp_path):
+    state, deps = setup(tmp_path, [MATCH], worked_in="1.0")  # not a git repository
+    assert reproduce(state, deps)["status"] == "reproduced"

@@ -1,11 +1,14 @@
 """Second step: find a test that fails for the reason the issue describes."""
 
 import logging
+from contextlib import suppress
 from pathlib import Path
 
+from kulp.analysis.bisect import make_evaluator
 from kulp.analysis.context import gather_context, import_lines, names_in, top_packages
 from kulp.analysis.extract import wrap_snippet
 from kulp.analysis.gates import judge_failure, mechanical_verdict, static_check
+from kulp.analysis.good_point import reported_release
 from kulp.deps import Deps
 from kulp.models import BugReport, ReproTest, RunResult, RunState
 from kulp.services.llm import LLMError, ask, parse_code
@@ -22,9 +25,13 @@ class _Search:
     """Runs candidate tests and remembers which were accepted and why the last was not."""
 
     def __init__(self, state: RunState, deps: Deps, packages: set[str]):
-        self.report, self.deps, self.packages = state.report, deps, packages
+        self.state, self.report, self.deps, self.packages = state, state.report, deps, packages
         self.workspace_id = Path(state.repo_dir).name
         self.accepted: list[tuple[int, ReproTest, RunResult, str]] = []  # strength, test, run, why
+        self.doubted: list[tuple[int, ReproTest, RunResult, str]] = []  # also fail on the release that worked
+        self.worked = None
+        with suppress(RuntimeError):  # git cannot say: then there is nothing to compare with
+            self.worked = reported_release(state.repo_dir, state.head_sha, self.report.worked_in)
         self.seen: dict[str, str] = {}  # code -> why it was rejected, "" if it was not
         self.problem = ""
 
@@ -42,11 +49,30 @@ class _Search:
         run = self.deps.sandbox.run_test(self.workspace_id, test.path, test.code)
         limit = self.deps.settings.context_chars - 200  # room for the retry line `ask` may add
         ok, why = judge_failure(self.report, test.code, run, self.deps.llm, limit=limit)
-        if ok:
-            strength = 0 if mechanical_verdict(self.report, run)[0] == "accept" else 1
-            self.accepted.append((strength, test, run, why))
-        else:
+        if not ok:
             self.problem = self.seen[test.code] = why
+            return
+        strength = 0 if mechanical_verdict(self.report, run)[0] == "accept" else 1
+        if not self._fails_where_it_worked(test, run):
+            self.accepted.append((strength, test, run, why))
+            return
+        self.doubted.append((strength, test, run, why))
+        self.problem = self.seen[test.code] = (
+            f"it also fails on version {self.report.worked_in}, which the reporter says works, "
+            "so it does not test what broke"
+        )
+
+    def _fails_where_it_worked(self, test: ReproTest, run: RunResult) -> bool:
+        """Only the same failure counts: a release that lacks the feature says nothing about the test."""
+        if not self.worked:
+            return False
+        log.info("  trying the test on version %s, which the reporter says works", self.report.worked_in)
+        candidate = self.state.model_copy(update={"test": test, "head_run": run})
+        try:
+            return make_evaluator(self.deps, candidate)(self.worked) == "bad"
+        except Exception as error:  # no evidence either way
+            log.info("  could not try it there: %s", error)
+            return False
 
 
 def _test_path(repo: Path, number: int) -> str:
@@ -116,15 +142,16 @@ def reproduce(state: RunState, deps: Deps) -> dict:
                     continue
                 search.attempt(ReproTest(path=path, code=code))
     except LLMError:  # writing or judging a test: what was found before the failure still stands
-        if not search.accepted:
+        if not (search.accepted or search.doubted):
             raise
 
-    if not search.accepted:
+    accepted = search.accepted or search.doubted  # the reporter can be wrong about the version
+    if not accepted:
         reason = f"no test failed the way the issue describes after {tries} model attempts"
         reason = f"{reason}; last problem: {search.problem}"
         return {"status": "not_reproduced", "reason": reason, "test": None, "head_run": None,
                 "candidates": [], "candidate_runs": []}
-    best = sorted(search.accepted, key=lambda found: found[0])[:WANTED]  # message matches first
+    best = sorted(accepted, key=lambda found: found[0])[:WANTED]  # message matches first
     _, test, run, why = best[0]
     candidates = [found[1] for found in best]
     runs = [found[2] for found in best]

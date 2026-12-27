@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kulp.analysis.good_point import find_good
+from kulp.analysis.good_point import find_good, reported_release
 from tests.fixtures.fakes import git, make_repo
 
 
@@ -110,3 +110,14 @@ def test_older_releases_are_reached_in_growing_steps(many_releases):
 def test_a_good_release_far_back_is_found(many_releases):
     evaluate = Evaluate({sha: "good" for sha in many_releases.shas[:8]})
     assert find_good(many_releases.path, many_releases.head, None, evaluate) == many_releases.shas[4]
+
+
+@pytest.mark.parametrize("version, position", [("1.1", 1), ("9.9", None), (None, None), ("", None)])
+def test_reported_release(tagged_repo, version, position):
+    want = None if position is None else tagged_repo.shas[position]
+    assert reported_release(tagged_repo.path, tagged_repo.head, version) == want
+
+
+def test_reported_release_must_be_older_than_head(tagged_repo):
+    assert reported_release(tagged_repo.path, tagged_repo.shas[1], "1.2") is None  # made later
+    assert reported_release(tagged_repo.path, tagged_repo.shas[1], "1.1") is None  # it is HEAD itself
