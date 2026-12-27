@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from kulp.sandbox import docker
-from kulp.sandbox.docker import checkout, install, parse_junit, run_test
+from kulp.sandbox.docker import TEST_SCRIPT, checkout, install, parse_junit, run_test
 from tests.fixtures.fakes import git, make_repo, write_files
 
 SUITE = "<testsuites><testsuite>{}</testsuite></testsuites>"
@@ -491,3 +491,20 @@ def test_a_checkout_that_fails_leaves_nothing_behind(tmp_path, repo):
     with pytest.raises(RuntimeError, match="git checkout failed"):
         checkout(str(repo), "0" * 40, tmp_path / "work")
     assert list((tmp_path / "work" / "ws").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "cases, passed",
+    [
+        (case() + case(name="b"), 2),
+        (case('<error message="failed on setup"/>', "a") + case(name="b"), 1),
+        (case("<skipped/>", "a") + case('<failure message="x"/>', "b"), 0),
+        ("", 0),
+    ],
+)
+def test_parse_junit_counts_what_passed(cases, passed):
+    assert parse_junit(SUITE.format(cases)).passed == passed
+
+
+def test_one_broken_test_file_does_not_stop_the_rest():
+    assert "--continue-on-collection-errors" in TEST_SCRIPT

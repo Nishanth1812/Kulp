@@ -122,6 +122,16 @@ def parse_code(text: str) -> str | None:
     return None
 
 
+def parse_explanation(text: str) -> str | None:
+    """Up to three plain sentences. None if it is empty, long, has code, or cites a line: a model
+    gets line numbers wrong, so those only ever come from git.
+    """
+    text = " ".join(_without_thinking(text).split())
+    if not text or "```" in text or len(text) > 600 or re.search(r"\.py:\d|\blines? \d", text, re.IGNORECASE):
+        return None
+    return " ".join(re.split(r"(?<=[.!?]) ", text)[:3])
+
+
 def parse_yes_no(text: str) -> bool | None:
     """True or False only when the reply starts with a plain yes or no."""
     match = re.match(r"\W*(yes|no)\b[*_\"'` ]*(?=[.,!:;)\n]|$)", _without_thinking(text).strip(), re.IGNORECASE)
@@ -148,6 +158,8 @@ def _format_hint(parse: Callable) -> str:
         return "Reply with only YES or NO."
     if parse is parse_code:
         return "Reply with one ```python code block and nothing else."
+    if parse is parse_explanation:
+        return "Reply with at most three plain sentences: no code and no line numbers."
     if getattr(parse, "func", None) is parse_fields:  # built as partial(parse_fields, names=[...])
         lines = "\n".join(f"{name}: <value>" for name in parse.keywords["names"])
         return f"Reply with exactly these lines and nothing else:\n{lines}"

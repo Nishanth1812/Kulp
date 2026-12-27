@@ -16,6 +16,7 @@ from kulp.services.llm import (
     configure_tracing,
     make_llm,
     parse_code,
+    parse_explanation,
     parse_fields,
     parse_yes_no,
 )
@@ -240,3 +241,28 @@ def test_tracing_is_left_on_with_both_keys():
     env = {"LANGFUSE_PUBLIC_KEY": "pk", "LANGFUSE_SECRET_KEY": "sk"}
     configure_tracing(env)
     assert "LANGFUSE_TRACING_ENABLED" not in env
+
+
+@pytest.mark.parametrize(
+    "reply, want",
+    [
+        ("The sign is  wrong.\nSo sums are off.", "The sign is wrong. So sums are off."),
+        ("<think>calc.py:9?</think>One. Two! Three? Four.", "One. Two! Three?"),
+        ("Version 3.2 broke it.", "Version 3.2 broke it."),
+        ("", None),
+        ("<think>only thoughts", None),
+        ("Look:\n```python\nx = 1\n```", None),
+        ("The bug is at calc.py:99.", None),
+        ("The change on line 4 broke it.", None),
+        ("See lines 4-6.", None),
+        ("x" * 601, None),
+    ],
+)
+def test_parse_explanation(reply, want):
+    assert parse_explanation(reply) == want
+
+
+def test_ask_says_what_an_explanation_must_look_like():
+    llm = FakeLLM(["", "It subtracts."])
+    assert ask(llm, "s", "u", "n", parse_explanation) == "It subtracts."
+    assert "three plain sentences" in llm.prompts[1]

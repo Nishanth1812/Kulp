@@ -42,6 +42,7 @@ class RunResult(BaseModel):
     message: str = ""
     log_tail: str = ""
     failed_ids: list[str] = []
+    passed: int = 0  # how many tests passed
 
 
 class InstallResult(BaseModel):
@@ -71,6 +72,14 @@ class Culprit(BaseModel):
     diff: str
 
 
+class Fix(BaseModel):
+    """A change that was run and made the test pass."""
+
+    files: dict[str, str]  # path -> the whole new text
+    diff: str
+    source: Literal["model", "revert"]
+
+
 class RunState(BaseModel):
     """Everything known about one run. Each step reads it and fills in more."""
 
@@ -91,3 +100,7 @@ class RunState(BaseModel):
     good_sha: str = ""  # a commit where the test passes
     culprit: Culprit | None = None
     suspect: Culprit | None = None  # found by the search but not confirmed
+    explanation: str = ""  # why the culprit causes the bug, with the places it changed
+    fix: Fix | None = None
+    test_after: RunResult | None = None  # the test, with the fix in place
+    suite_note: str = ""  # what the project's own tests said

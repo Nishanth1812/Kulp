@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 from datetime import datetime, timezone
+from functools import partial
 
 from kulp.sandbox.docker import GIT_SETTINGS, _call, _git
 
@@ -125,6 +126,67 @@ def revert_on(repo_dir: str, head: str, culprit: str) -> str | None:
             return reverted
         finally:
             _run(repo_dir, "worktree", "remove", "--force", tree)
+
+
+def _file(repo_dir: str, rev: str, path: str) -> tuple[str, str] | None:
+    """(mode, blob) of the regular file at `path` in a commit. A link or a folder is not one."""
+    listed = _run(repo_dir, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path)
+    for entry in filter(None, listed.split("\0")):
+        about, _, name = entry.partition("\t")
+        mode, kind, blob = about.split()
+        if name == path and kind == "blob" and mode.startswith("100"):
+            return mode, blob
+    return None
+
+
+def read_file(repo_dir: str, rev: str, path: str) -> str | None:
+    """A file's text at a commit, exactly. None if there is no such file or it is not UTF-8."""
+    if (found := _file(repo_dir, rev, path)) is None:
+        return None
+    argv = ["git", *GIT_SETTINGS, "-C", repo_dir, "cat-file", "blob", found[1]]
+    done = subprocess.run(argv, capture_output=True, timeout=600, stdin=subprocess.DEVNULL)  # not stripped
+    if done.returncode:
+        raise RuntimeError(f"git cat-file failed: {done.stderr.decode('utf-8', 'replace')[-500:]}")
+    try:
+        return done.stdout.decode()
+    except UnicodeDecodeError:
+        return None
+
+
+def changed_paths(repo_dir: str, a: str, b: str) -> list[tuple[str, str]]:
+    """(A, M or D, path) for everything that differs. A rename counts as one of each of D and A."""
+    parts = _run(repo_dir, "diff", "--no-renames", "--name-status", "-z", a, b, "--").split("\0")
+    return list(zip(parts[::2], parts[1::2]))
+
+
+def diff_between(repo_dir: str, a: str, b: str, *paths: str) -> str:
+    return _run(repo_dir, "--literal-pathspecs", "diff", *PLAIN, a, b, "--", *paths)[:MAX_DIFF]
+
+
+def commit_files(repo_dir: str, base: str, files: dict[str, str]) -> str:
+    """A commit that is `base` with these files' text.
+
+    It is built inside git's own store, never written into the checkout, so a link in the
+    repository cannot send a write to somewhere else on this machine.
+    """
+    base = full_sha(repo_dir, base)
+    with tempfile.TemporaryDirectory() as temp:
+        run = partial(subprocess.run, env={**os.environ, "GIT_INDEX_FILE": os.path.join(temp, "index")})
+
+        def index(*args: str) -> str:
+            return _git(run, "-C", repo_dir, *IDENTITY, *args)
+
+        index("read-tree", base)
+        for path, text in files.items():
+            argv = ["git", *GIT_SETTINGS, "-C", repo_dir, "hash-object", "-w", "--stdin"]
+            code, blob, err = _call(subprocess.run, argv, timeout=600, input=text.encode())
+            if code:
+                raise RuntimeError(f"git hash-object failed: {err.strip()[-500:]}")
+            mode = (_file(repo_dir, base, path) or ("100644",))[0]
+            index("update-index", "--add", "--cacheinfo", f"{mode},{blob.strip()},{path}")
+        made = index("commit-tree", index("write-tree"), "-p", base, "-m", "kulp fix")
+    _run(repo_dir, "update-ref", "refs/heads/kulp-fix", made)  # so a clone gets it
+    return made
 
 
 def subject(repo_dir: str, sha: str) -> str:

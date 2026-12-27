@@ -31,6 +31,10 @@ Each entry: what was chosen, what else was possible, and why.
 | An answer from a test that also fails on the reporter's working version is only a suspect | Naming it as the culprit | It contradicts the report, and such a test is often faulty |
 | A commit that passes the first two checks but not the third is shown as an unconfirmed suspect | Saying only "not sure" | It is a useful lead, and the label and exit code keep it apart from an answer |
 | A suspect whose revert conflicts is reverted again keeping the later text (`-X ours`) | Letting the older text win, or applying the commit's hunks wherever they fit | Plain reverts often conflict over changelogs; both alternatives confirmed a wrong commit in the review, so more cases stay "suspect" instead |
+| A candidate fix is built as a git commit | Editing files in the checkout, as the plan had it | A symbolic link in a stranger's repository could send a write anywhere on this machine |
+| A fix must not reduce how many of the project's tests pass | Only comparing the lists of failures | Tests that stop running appear in neither list |
+| The undone culprit never deletes a file | Applying the whole revert | A fix can only carry new file contents; the checks decide whether keeping a file is enough |
+| The project's tests keep going when one test file cannot be imported | Stopping there, as pytest does by default | One missing optional package would mean no test runs, so no fix could be checked |
 
 The full list with the reasoning behind each is in the [plan overview](superpowers/plans/2026-12-21-kulp-overview.md).
 

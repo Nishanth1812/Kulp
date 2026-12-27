@@ -59,7 +59,8 @@ GIT_SETTINGS = [
 # $1 is the test path, $2 says whether to write stdin there first, $3 separates the log from the report.
 TEST_SCRIPT = """
 if [ "$2" = write ]; then mkdir -p "$(dirname "$1")" && cat > "$1" || exit 70; fi
-/env/bin/python -m pytest -q --tb=long -p no:cacheprovider --junitxml=/tmp/report.xml "$1" > /tmp/log 2>&1
+/env/bin/python -m pytest -q --tb=long -p no:cacheprovider --continue-on-collection-errors \\
+    --junitxml=/tmp/report.xml "$1" > /tmp/log 2>&1
 tail -c 4000 /tmp/log
 echo
 echo "$3"
@@ -369,7 +370,7 @@ def parse_junit(xml: str) -> RunResult:
         elif case.find("skipped") is None:
             passed += 1
     if not failures and not errors:
-        return RunResult(outcome="passed" if passed else "error", message="" if passed else "No test ran")
+        return RunResult(outcome="passed" if passed else "error", message="" if passed else "No test ran", passed=passed)
     first = (failures or errors)[0]
     message = first.get("message", "")
     return RunResult(
@@ -377,4 +378,5 @@ def parse_junit(xml: str) -> RunResult:
         exception_type=_exception_type(message, first.text or ""),
         message=message[:2000],
         failed_ids=failed_ids,
+        passed=passed,
     )

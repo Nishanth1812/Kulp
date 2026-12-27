@@ -1,8 +1,21 @@
+import subprocess
 from types import SimpleNamespace
 
 import pytest
 
-from kulp.services.gitrepo import commit_date, diff, merge_base, release_tags, resolve_version, revert_on, subject
+from kulp.services.gitrepo import (
+    changed_paths,
+    commit_date,
+    commit_files,
+    diff,
+    diff_between,
+    merge_base,
+    read_file,
+    release_tags,
+    resolve_version,
+    revert_on,
+    subject,
+)
 from tests.fixtures.fakes import git, write_files
 
 
@@ -244,3 +257,81 @@ def test_a_huge_diff_is_cut_short(make_repo):
 def test_a_git_error_names_the_command(tagged_repo):
     with pytest.raises(RuntimeError, match="git log failed"):
         subject(tagged_repo.path, "0" * 40)
+
+
+@pytest.fixture
+def two_commits(make_repo):
+    root, shas = make_repo([
+        {"pkg/a.py": "old\n", "gone.py": "1\n"},
+        {"pkg/a.py": "  new, spaced\n\n", "é name.py": "x\n"},
+    ])
+    git(root, "rm", "-q", "gone.py")
+    git(root, "commit", "-m", "drop it")
+    return SimpleNamespace(root=root, path=str(root), first=shas[0], head=git(root, "rev-parse", "HEAD"))
+
+
+def test_read_file_gives_the_text_exactly(two_commits):
+    on_disk = (two_commits.root / "pkg/a.py").read_bytes().decode()  # CRLF on Windows
+    assert read_file(two_commits.path, "HEAD", "pkg/a.py") == on_disk and on_disk.startswith("  new")
+    assert read_file(two_commits.path, two_commits.first, "gone.py").splitlines() == ["1"]
+
+
+@pytest.mark.parametrize("path", ["gone.py", "pkg", "missing.py", "pkg/*.py", ":(top)pkg/a.py"])
+def test_read_file_gives_none_for_what_is_not_a_file_there(two_commits, path):
+    assert read_file(two_commits.path, "HEAD", path) is None
+
+
+def test_read_file_gives_none_for_bytes_that_are_not_text(make_repo):
+    root, _ = make_repo([{"a.txt": "1\n"}])
+    (root / "b.bin").write_bytes(b"\xff\xfe\x00")
+    git(root, "add", "-A")
+    git(root, "commit", "-m", "binary")
+    assert read_file(str(root), "HEAD", "b.bin") is None
+
+
+def link_to(root, path, target):
+    """A symlink in the history, without needing one on this disk."""
+    blob = git_input(root, target, "hash-object", "-w", "--stdin")
+    git(root, "update-index", "--add", "--cacheinfo", f"120000,{blob},{path}")
+    git(root, "commit", "-m", "a link")
+
+
+def git_input(root, text, *args):
+    return subprocess.run(["git", "-C", str(root), *args], input=text, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_read_file_does_not_follow_a_link(make_repo):
+    root, _ = make_repo([{"a.py": "1\n"}])
+    link_to(root, "link.py", "a.py")
+    assert read_file(str(root), "HEAD", "link.py") is None
+
+
+def test_changed_paths_lists_each_change(two_commits):
+    changes = changed_paths(two_commits.path, two_commits.first, two_commits.head)
+    assert sorted(changes) == [("A", "é name.py"), ("D", "gone.py"), ("M", "pkg/a.py")]
+    assert changed_paths(two_commits.path, two_commits.head, two_commits.head) == []
+
+
+def test_commit_files_makes_a_commit_and_leaves_the_checkout_alone(two_commits):
+    made = commit_files(two_commits.path, two_commits.head, {"pkg/a.py": "fixed\r\n", "pkg/new.py": "n\n"})
+    assert read_file(two_commits.path, made, "pkg/a.py") == "fixed\r\n"
+    assert read_file(two_commits.path, made, "pkg/new.py") == "n\n"
+    assert git(two_commits.root, "rev-parse", f"{made}^") == two_commits.head
+    assert git(two_commits.root, "rev-parse", "HEAD") == two_commits.head
+    assert git(two_commits.root, "status", "--porcelain") == ""
+    assert "+fixed" in diff_between(two_commits.path, two_commits.head, made)
+    assert "new.py" not in diff_between(two_commits.path, two_commits.head, made, "pkg/a.py")
+
+
+def test_commit_files_keeps_a_file_executable(make_repo):
+    root, _ = make_repo([{"run.py": "1\n"}])
+    git(root, "update-index", "--chmod=+x", "run.py")
+    git(root, "commit", "-m", "executable")
+    made = commit_files(str(root), "HEAD", {"run.py": "2\n"})
+    assert git(root, "ls-tree", made, "run.py").startswith("100755")
+
+
+@pytest.mark.parametrize("path", ["../outside.py", ".git/config"])
+def test_commit_files_refuses_a_path_outside_the_project(two_commits, path):
+    with pytest.raises(RuntimeError):
+        commit_files(two_commits.path, "HEAD", {path: "x\n"})
