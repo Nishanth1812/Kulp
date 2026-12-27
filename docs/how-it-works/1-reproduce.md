@@ -300,7 +300,9 @@ uv run --env-file .env python -c "from kulp.config import Settings; from kulp.se
 
 **Slow start-up can look like a hang.** On the development machine, starting Python with these libraries has taken anything from a few seconds to over a minute, and the separate-process test from 4 to 40 seconds. Short time limits reported it as stuck; with longer ones it always finished.
 
-Docker Desktop must be running for real runs. The unit tests do not need it.
+**Nothing could be installed on Linux.** `docker cp` keeps the owner a file has on the host, but on Docker Desktop for Windows everything arrives owned by root. Root in the container has no capabilities, so on Linux it could not write into a project owned by another user: builds failed and no new test could be saved. The sandbox now sends its own archive with every file owned by root, rather than giving the container more rights.
+
+Docker must be running for real runs. The unit tests do not need it.
 
 ## Test yourself
 
