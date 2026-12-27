@@ -27,6 +27,8 @@ Each entry: what was chosen, what else was possible, and why.
 | Releases are tried in growing steps (1st, 2nd, 4th, 8th...) and then the oldest | The newest ten, one by one, as the plan had it | Each check takes minutes, and projects that release often put ten releases within a few months |
 | Git commands on the checkout run with hooks switched off | Trusting the machine's git setup | The repository is a stranger's and these commands run outside Docker |
 | Old commits never get packages from before April 2020 | Always using the commit's own date | Nothing could be installed before 2019; April 2020 packages work on the oldest Python here |
+| A test that fails the same way on the release the reporter says works is set aside | Accepting every test that fails today | Running it tells a faulty test from a real one without a model; if nothing else turns up it is still used, because reporters can be wrong |
+| A commit that passes the first two checks but not the third is shown as an unconfirmed suspect | Saying only "not sure" | It is a useful lead, and the label and exit code keep it apart from an answer |
 | A suspect whose revert conflicts is undone approximately, two ways, and the test decides | Answering "not sure" on any conflict | Real commits also edit changelogs and version numbers, so plain reverts often conflict; an approximation that does not work cannot confirm anything |
 
 The full list with the reasoning behind each is in the [plan overview](superpowers/plans/2026-12-21-kulp-overview.md).

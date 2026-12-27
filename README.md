@@ -23,10 +23,10 @@ Add `--ref SHA` to reproduce against an older commit, for example one from befor
 | Exit code | Meaning |
 |---|---|
 | 0 | The commit that broke it was found; it and the failing test are printed |
-| 2 | No answer: could not reproduce, or reproduced but not sure of the commit (the test is printed) |
+| 2 | No answer: could not reproduce, or reproduced but not sure of the commit. The test is printed, and a suspect if one could not be confirmed |
 | 1 | Something went wrong; the message says what |
 
-A run can take a long time: finding the commit installs and tests many old commits, and each takes a minute or two on a laptop. Progress is printed as it goes, to stderr, so stdout holds only the answer. Each old commit's checkout and image are removed after it is checked; the environments of installed packages (`kulp-env` images) are kept for next time.
+A run can take a long time: finding the commit installs and tests many old commits, and each takes a minute or two on a laptop. Progress is printed as it goes, to stderr, so stdout holds only the answer. Every checkout and its image are removed by the time the run ends; the environments of installed packages (`kulp-env` images) are kept for next time.
 
 The issue text and parts of the project's code are sent to your model provider, and traces go to Langfuse if you set its keys. The project's code runs only inside Docker.
 

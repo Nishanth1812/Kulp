@@ -229,6 +229,7 @@ ask the model for a test (up to 8 times), check each, keep up to 3
 - A rejected test's reason goes into the next question, so the model does not repeat the mistake.
 - The first question is asked at temperature 0 (the most likely answer), later ones at 0.7 (different answers).
 - A test already tried is not run again.
+- If the reporter named a version that worked, an accepted test is also run on that release (built as of its date). Failing there in the same way means the test is probably wrong, so it is set aside and the model is told why. A skip, such as a feature that did not exist yet, says nothing. If every accepted test fails there, they are used all the same: the reporter may be wrong.
 - The model gets a skeleton with the imports already written, then the relevant code, all within `KULP_CONTEXT_CHARS`.
 - If the model service fails after a test was accepted, the accepted test is kept.
 

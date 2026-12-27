@@ -97,7 +97,7 @@ It stops as soon as the answer must be "skip". **"Skip" is what keeps the search
 
 **What a real run showed.** For more-itertools issue 1192, `evaluate` answered "bad" for the buggy commit and for release 8.12.0 alike: that bug is as old as the feature. It took 105 and 44 seconds, so a search of a dozen checks takes many minutes.
 
-**Disk.** A search checks dozens of commits, so each checkout and its image are removed once checked. The `kulp-env` images of installed packages are kept, because other commits reuse them.
+**Disk.** A search checks dozens of commits, so each checkout and its image are removed once checked. What is left when the run ends, such as the checkout Phase 1 worked in, is removed when the sandbox session closes, also after a crash. The `kulp-env` images of installed packages are kept, because other commits reuse them.
 
 ## Finding a good release
 
@@ -155,6 +155,8 @@ The undone version is a new commit dated today, so it is installed with HEAD's d
 2. **The older text wins.** `git revert -X theirs` takes the code from before the suspect wherever the two clash.
 
 The suspect is confirmed only if the test passes on one of them. A broken approximation cannot confirm anything, so guessing here is safe: the worst outcome is still "not sure". If neither can be built, for example because a changed file was later deleted, the answer is "not sure".
+
+**A suspect that could not be confirmed.** When the first two checks hold and only the third does not, the answer is still "not sure", and the commit is printed as `Suspect, not confirmed`. It may well be right: too much was built on it to take it out. It may also be wrong, as in the library example above, so nothing later treats it as an answer.
 
 **What a real run showed.** On a small package with a bug planted in its sixth of eight commits, with real Docker: HEAD was bad, release 1.1 good, the search found the commit in 2 checks, and all three confirmations held. Each check took 29–90 seconds. Confirm checks two commits the search had already checked, on purpose, as a second opinion.
 
