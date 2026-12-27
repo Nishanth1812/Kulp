@@ -247,3 +247,19 @@ def test_an_answer_from_a_doubted_test_is_only_a_suspect(history, flushed, monke
     assert found.sha == shas[2]
     if flag:
         assert "also fails on version 1.1" in state.reason and state.culprit is None
+
+
+def test_not_sure_says_when_old_commits_could_not_be_checked_out(history, flushed):
+    deps = history_deps(history)
+    repo, shas = history
+    checkout = deps.sandbox.checkout
+
+    def fail_on_old(repo_url, commit):
+        if commit in shas[:2]:
+            raise SandboxError("the server has gone")
+        return checkout(repo_url, commit)
+
+    deps.sandbox.checkout = fail_on_old
+    state = graph.run(URL, deps)
+    assert state.status == "not_sure"
+    assert "2 of the commits tried could not be checked out: the server has gone" in state.reason

@@ -3,7 +3,7 @@
 import logging
 from collections.abc import Callable
 
-from kulp.analysis.bisect import NOT_INSTALLED, bisect, make_evaluator
+from kulp.analysis.bisect import NOT_CHECKED_OUT, NOT_INSTALLED, bisect, make_evaluator
 from kulp.analysis.confirm import confirm
 from kulp.analysis.good_point import find_good
 from kulp.deps import Deps
@@ -62,6 +62,9 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
         uninstalled = sum(skip.startswith(NOT_INSTALLED) for skip in skips)
         if uninstalled and NOT_INSTALLED not in reason:
             reason += f" ({uninstalled} of the commits tried could not be installed)"
+        unread = [skip for skip in skips if skip.startswith(NOT_CHECKED_OUT)]
+        if unread and NOT_CHECKED_OUT not in reason:  # keep the error, or a dead sandbox looks like a long search
+            reason += f" ({len(unread)} of the commits tried could not be checked out: {unread[-1].partition(': ')[2]})"
         first_reason = first_reason or reason
         if suspect and not unconfirmed:  # it got furthest, so its reason and test are the ones to show
             unconfirmed = {"suspect": suspect, "reason": reason, "test": test, "head_run": head_run}
