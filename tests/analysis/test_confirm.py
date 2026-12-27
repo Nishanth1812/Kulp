@@ -86,7 +86,32 @@ def test_any_check_failing_is_not_confirmed(broken_repo, check, verdict, words):
     assert not ok and words in reason and verdict in reason
 
 
-def test_revert_conflict_is_not_confirmed(tmp_path, monkeypatch):
+def test_revert_conflict_is_confirmed_by_an_approximate_undo(tmp_path, monkeypatch):
     repo = repository(tmp_path / "repo", ["ok", "broken", "broken still"], monkeypatch)
-    ok, reason = confirm(repo.path, "HEAD", repo.shas[1], Evaluate(repo.root))
+    assert confirm(repo.path, "HEAD", repo.shas[1], Evaluate(repo.root)) == (True, "")
+
+
+@pytest.mark.parametrize("works, confirmed", [(1, True), (2, True), (None, False)])
+def test_each_way_of_undoing_is_tried_until_one_passes(broken_repo, monkeypatch, works, confirmed):
+    monkeypatch.setattr("kulp.analysis.confirm.revert_on", lambda *_: ["first", "second"])
+    monkeypatch.setattr("kulp.analysis.confirm.commit_date", lambda *_: "date")
+    asked = []
+
+    def evaluate(sha, cap_date=None):
+        if sha in ("first", "second"):
+            asked.append(sha)
+            return "good" if len(asked) == works else "skip"
+        return "bad" if sha == broken_repo.culprit else "good"
+
+    ok, reason = confirm(broken_repo.path, broken_repo.head, broken_repo.culprit, evaluate)
+    assert ok is confirmed
+    assert asked == ["first", "second"][: works or 2]
+    assert confirmed or ("undone" in reason and "skip" in reason)
+
+
+def test_a_suspect_that_cannot_be_undone_is_not_confirmed(broken_repo, monkeypatch):
+    monkeypatch.setattr("kulp.analysis.confirm.revert_on", lambda *_: [])
+    evaluate = Evaluate(broken_repo.root)
+    ok, reason = confirm(broken_repo.path, broken_repo.head, broken_repo.culprit, evaluate)
     assert not ok and "revert conflicts" in reason
+    assert evaluate.asked == []  # nothing was built

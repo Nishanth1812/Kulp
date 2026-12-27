@@ -88,20 +88,49 @@ def merge_base(repo_dir: str, a: str, b: str) -> str:
     return _run(repo_dir, "merge-base", a, b)
 
 
-def revert_on(repo_dir: str, head: str, culprit: str) -> str | None:
-    """A commit that is `head` with `culprit` undone, or None if it cannot be undone."""
+def _succeeds(repo_dir: str, *args: str) -> bool:
+    try:
+        _run(repo_dir, *args)
+    except RuntimeError:
+        return False
+    return True
+
+
+def revert_on(repo_dir: str, head: str, culprit: str) -> list[str]:
+    """Commits that are `head` with `culprit` undone, best first. Empty if it cannot be undone.
+
+    A clean revert is the only one needed. When later changes conflict with it there are two
+    approximations, and only the test can say whether one of them works: the culprit's hunks that
+    still fit, and a revert that takes the older text wherever the two clash.
+    """
     merge = len(_run(repo_dir, "rev-list", "--parents", "-n", "1", culprit, "--").split()) > 2
+    revert = ["revert", "--no-edit", *(["-m", "1"] if merge else [])]
+    head = full_sha(repo_dir, head)  # a name like HEAD would move with the first attempt's commit
     with tempfile.TemporaryDirectory() as temp:
-        tree = os.path.join(temp, "revert")
+        tree, patch = os.path.join(temp, "revert"), os.path.join(temp, "culprit.patch")
         _run(repo_dir, "worktree", "add", "--detach", tree, head)  # the checkout itself is not touched
+
+        def kept(branch: str) -> str:
+            sha = _run(tree, "rev-parse", "HEAD")
+            _run(repo_dir, "update-ref", f"refs/heads/{branch}", sha)  # so a clone gets it
+            return sha
+
         try:
-            try:
-                _run(tree, "revert", "--no-edit", *(["-m", "1"] if merge else []), culprit)
-            except RuntimeError:  # a conflict, or nothing left to undo
-                return None
-            reverted = _run(tree, "rev-parse", "HEAD")
-            _run(repo_dir, "update-ref", "refs/heads/kulp-revert", reverted)  # so a clone gets it
-            return reverted
+            if _succeeds(tree, *revert, culprit):
+                return [kept("kulp-revert")]
+            found = []
+            _run(tree, "reset", "--hard", head)
+            _run(tree, "diff", "--binary", "--no-ext-diff", "--no-textconv", f"--output={patch}", f"{culprit}^", culprit)
+            _succeeds(tree, "apply", "-R", "-C1", "--reject", patch)  # "fails" if any hunk did not fit
+            _run(tree, "clean", "-fq", "--", "*.rej")
+            _run(tree, "add", "-A")
+            if not _succeeds(tree, "diff", "--cached", "--quiet"):  # something was undone
+                _run(tree, "commit", "-m", "Undo what still fits")
+                found.append(kept("kulp-revert-hunks"))
+            _run(tree, "reset", "--hard", head)
+            if _succeeds(tree, *revert, "-X", "theirs", culprit):
+                found.append(kept("kulp-revert-theirs"))
+            return found
         finally:
             _run(repo_dir, "worktree", "remove", "--force", tree)
 
