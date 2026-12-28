@@ -5,10 +5,12 @@ from contextlib import nullcontext
 from unittest.mock import Mock
 
 import pytest
+from flask import Flask
 
 from kulp import cli
-from kulp.models import Culprit, Fix, ReproTest, RunState
+from kulp.models import Culprit, Decision, Fix, ReproTest, RunState
 from kulp.sandbox.client import SandboxError
+from tests.fixtures.fakes import MemoryStore
 
 URL = "https://github.com/o/r/issues/7"
 
@@ -16,7 +18,8 @@ URL = "https://github.com/o/r/issues/7"
 @pytest.fixture(autouse=True)
 def ready(monkeypatch):
     """Settings in place, and no sandbox server or run behind the command."""
-    for name in ("KULP_WORKDIR", "KULP_CONTEXT_CHARS", "KULP_ATTEMPTS", "GITHUB_TOKEN", "DATABASE_URL"):
+    names = ("KULP_WORKDIR", "KULP_CONTEXT_CHARS", "KULP_ATTEMPTS", "GITHUB_TOKEN", "DATABASE_URL", "KULP_WEB_URL")
+    for name in names:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("KULP_PROVIDER", "groq")
     monkeypatch.setenv("KULP_MODEL", "m")
@@ -194,7 +197,8 @@ def test_a_run_with_a_database_is_saved_and_says_how_to_go_on(monkeypatch, capsy
     out = capsys.readouterr().out
     assert "Culprit: 0123456789ab Rename\n" in out and "Why: It renamed it." in out
     assert "Fix (the commit undone; the project's tests pass with the fix):" in out and "+x = 1" in out
-    assert out.rstrip().endswith("Waiting for your approval: run r")
+    assert "Waiting for your approval: run r\n" in out
+    assert out.rstrip().endswith("Start the page with `kulp serve`, then open http://127.0.0.1:5000/runs/r")
     _, deps, _, checkpointer = calls[0]
     assert deps.store.url == "postgres://x" and checkpointer is not None
 
@@ -255,3 +259,77 @@ def test_no_command_prints_the_database_address(monkeypatch, capsys, command):
     monkeypatch.setattr(cli, "run", Mock(side_effect=RuntimeError(f"bad {url}")))
     assert cli.main(command) == 1
     assert "secret" not in capsys.readouterr().err
+
+
+class Now:
+    """A thread that runs as soon as it is started."""
+
+    def __init__(self, target, args):
+        self.target, self.args = target, args
+
+    def start(self):
+        self.target(*self.args)
+
+
+def served(monkeypatch, fails=None):
+    memory, seen = MemoryStore(), {}
+    monkeypatch.setattr(cli, "Store", lambda url: memory)
+    monkeypatch.setattr(cli, "open_checkpointer", lambda url: nullcontext("saver"))
+    monkeypatch.setattr(cli, "Thread", Now)
+
+    def resume(run_id, deps, checkpointer):
+        seen["carried"] = (run_id, deps.store, deps.sandbox, checkpointer)
+        if fails:
+            raise RuntimeError(fails)
+
+    real = cli.create_app
+
+    def create_app(store, resume_later, password, secret_key):
+        seen["resume"] = resume_later
+        seen["app"] = real(store, resume_later, password, secret_key)
+        return seen["app"]
+
+    monkeypatch.setattr(cli, "resume", resume)
+    monkeypatch.setattr(cli, "create_app", create_app)
+    monkeypatch.setattr(Flask, "run", lambda app, **options: seen.update(options=options))
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:secret@host/db")
+    monkeypatch.setenv("KULP_WEB_PASSWORD", "p" * 20)
+    monkeypatch.setenv("KULP_SECRET_KEY", "k" * 64)
+    return memory, seen
+
+
+def test_serve_listens_on_this_machine_only(monkeypatch):
+    memory, seen = served(monkeypatch)
+    monkeypatch.delenv("KULP_PROVIDER")  # no model settings are needed
+    assert cli.main(["serve"]) == 0
+    assert seen["options"] == {"host": "127.0.0.1", "port": 5000, "debug": False}
+    assert seen["app"].config["SESSION_COOKIE_SECURE"] is False  # plain http on localhost
+    seen["resume"]("r")
+    assert seen["carried"] == ("r", memory, None, "saver")
+
+
+@pytest.mark.parametrize("missing", ["DATABASE_URL", "KULP_WEB_PASSWORD", "KULP_SECRET_KEY"])
+def test_serve_will_not_start_half_set_up(monkeypatch, capsys, missing):
+    _, seen = served(monkeypatch)
+    monkeypatch.delenv(missing)
+    assert cli.main(["serve"]) == 1
+    assert missing in capsys.readouterr().err and "options" not in seen
+
+
+@pytest.mark.parametrize("action,after", [("approve", "awaiting_approval"), ("reject", "rejected")])
+def test_a_resume_that_fails_behind_the_page_can_be_approved_again(monkeypatch, capsys, action, after):
+    memory, seen = served(monkeypatch, fails="GitHub is down at postgres://user:secret@host/db")
+    cli.main(["serve"])
+    memory.publish("r", {})
+    memory.decide("r", Decision(action=action, comment="c"))
+    seen["resume"]("r")
+    err = capsys.readouterr().err
+    assert "GitHub is down" in err and "secret" not in err
+    assert memory.get("r")["status"] == after  # a rejection is never undone
+
+
+def test_the_review_link_uses_the_public_address(monkeypatch, capsys):
+    monkeypatch.setenv("KULP_WEB_URL", "https://kulp.example/")
+    answers(monkeypatch, status="awaiting_approval", head_sha="abc123", test=TEST)
+    cli.main(["run", URL])
+    assert capsys.readouterr().out.rstrip().endswith("Review it at https://kulp.example/runs/r")

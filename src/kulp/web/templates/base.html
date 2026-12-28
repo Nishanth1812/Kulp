@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Kulp{% endblock %}</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --ink: #1f2328; --muted: #59636e; --rule: #d1d9e0;
+          --panel: #f6f8fa; --added: #d7f5dd; --removed: #ffe2df; --go: #0a58ca; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15191e; --ink: #e8eaed; --muted: #a3acb7; --rule: #3a424c;
+            --panel: #1e242b; --added: #173d26; --removed: #4d2124; --go: #7db3ff; }
+  }
+  body { margin: 0 auto; max-width: 62rem; padding: 1.5rem 1rem 4rem; background: var(--bg); color: var(--ink);
+         font: 1rem/1.55 system-ui, sans-serif; overflow-wrap: break-word; }
+  h1 { font-size: 1.6rem; line-height: 1.25; } h2 { font-size: 1.15rem; margin-top: 2.25rem; }
+  p, h1, h2 { max-width: 46rem; }
+  a { color: var(--go); }
+  .quiet { color: var(--muted); }
+  .said { white-space: pre-wrap; }
+  .alert { border-left: 4px solid var(--go); padding-left: .75rem; font-weight: 600; }
+  pre { background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: .75rem;
+        overflow-x: auto; font: .85rem/1.45 ui-monospace, Consolas, monospace; }
+  .diff span { display: block; min-width: max-content; }
+  .diff .add { background: var(--added); } .diff .del { background: var(--removed); }
+  summary { cursor: pointer; }
+  label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
+  .check { font-weight: 400; }
+  textarea, input[type=password] { box-sizing: border-box; width: 100%; max-width: 46rem; padding: .6rem;
+        background: var(--bg); color: var(--ink); border: 1px solid var(--muted); border-radius: 4px; font: inherit; }
+  button { margin: 1rem .5rem 0 0; padding: .55rem 1.1rem; font: inherit; border-radius: 4px; cursor: pointer;
+        background: var(--panel); color: var(--ink); border: 1px solid var(--muted); }
+  button.go { background: var(--go); border-color: var(--go); color: var(--bg); font-weight: 600; }
+  :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>{% block body %}{% endblock %}</main>
+</body>
+</html>

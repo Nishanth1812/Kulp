@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from contextlib import nullcontext
+from threading import Thread
 
 from kulp.config import Settings
 from kulp.deps import Deps
@@ -15,6 +16,7 @@ from kulp.sandbox.client import Sandbox, server_process
 from kulp.services.github import fetch_issue, parse_issue_url
 from kulp.services.llm import make_llm
 from kulp.services.store import Store
+from kulp.web.app import create_app
 
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # all but newline and tab
 
@@ -45,7 +47,10 @@ def _report(state: RunState) -> int:
         elif state.suite_note:
             _show(f"\n{state.suite_note}")
         if state.status == "awaiting_approval":
+            public = os.environ.get("KULP_WEB_URL")
+            where = "Review it at" if public else "Start the page with `kulp serve`, then open"
             _show(f"\nWaiting for your approval: run {state.run_id}")
+            _show(f"{where} {(public or 'http://127.0.0.1:5000').rstrip('/')}/runs/{state.run_id}")
         return 0 if found else 2
     if state.status == "not_reproduced":
         _show(f"Could not reproduce: {state.reason}")
@@ -62,14 +67,14 @@ def _fail(error: Exception) -> int:
     return 1
 
 
-def _database_url() -> str:
-    if url := os.environ.get("DATABASE_URL"):
-        return url
-    raise ValueError("DATABASE_URL is not set")
+def _required(name: str) -> str:
+    if value := os.environ.get(name):
+        return value
+    raise ValueError(f"{name} is not set")
 
 
 def _db_setup() -> int:
-    url = _database_url()
+    url = _required("DATABASE_URL")
     Store(url).create_schema()  # first, because a bad address fails quickly and clearly here
     with open_checkpointer(url) as saver:
         saver.setup()
@@ -77,12 +82,40 @@ def _db_setup() -> int:
     return 0
 
 
-def _resume(run_id: str) -> int:
-    url = _database_url()
-    _show_progress()
+def _carry_on(url: str, run_id: str) -> RunState:
     with open_checkpointer(url) as saver:  # no model and no Docker: what is left needs neither
-        state = resume(run_id, Deps(None, None, None, None, store=Store(url)), saver)
+        return resume(run_id, Deps(None, None, None, None, store=Store(url)), saver)
+
+
+def _resume(run_id: str) -> int:
+    url = _required("DATABASE_URL")
+    _show_progress()
+    state = _carry_on(url, run_id)
     _show(f"Run {run_id}: {state.status} {state.posted_url}".rstrip())
+    return 0
+
+
+def _resume_behind_the_page(url: str, run_id: str) -> None:
+    try:
+        _carry_on(url, run_id)
+    except Exception as error:
+        _fail(error)
+        store = Store(url)
+        if (row := store.get(run_id)) and row["status"] == "approved":
+            store.reopen(run_id)  # so that Approve can be clicked again
+
+
+def _serve() -> int:
+    url = _required("DATABASE_URL")
+    password, key = _required("KULP_WEB_PASSWORD"), _required("KULP_SECRET_KEY")
+
+    def resume_later(run_id: str) -> None:
+        Thread(target=_resume_behind_the_page, args=(url, run_id)).start()  # not a daemon: a post may finish
+
+    app = create_app(Store(url), resume_later, password, key)
+    app.config["SESSION_COOKIE_SECURE"] = False  # it listens on this machine only, over plain http
+    _show_progress()
+    app.run(host="127.0.0.1", port=5000, debug=False)  # debug would let the browser run code here
     return 0
 
 
@@ -99,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("db-setup", help="create the tables in the database at DATABASE_URL")
     command = commands.add_parser("resume", help="carry on a run that has been approved or rejected")
     command.add_argument("run_id")
+    commands.add_parser("serve", help="run the review page on this machine")
     try:
         args = parser.parse_args(argv)
     except SystemExit as stop:  # argparse exits with 2, which here means "no answer"
@@ -109,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
             return _db_setup()
         if args.command == "resume":
             return _resume(args.run_id)
+        if args.command == "serve":
+            return _serve()
         parse_issue_url(args.issue_url)  # a bad address should fail before anything starts
         settings = Settings.from_env()
         _show_progress()

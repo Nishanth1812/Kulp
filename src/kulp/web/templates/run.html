@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% macro diff(text) -%}
+<pre class="diff" tabindex="0">{% for line in text.splitlines() %}<span class="{{ 'add' if line[:1] == '+' else 'del' if line[:1] == '-' else '' }}">{{ line or " " }}</span>{% endfor %}</pre>
+{%- endmacro %}
+{% macro result(outcome) -%}
+{{ outcome.outcome }}{% if outcome.message %}: <span class="said">{{ outcome.message }}</span>{% endif %}
+{%- endmacro %}
+{% block title %}{{ run.repo }}#{{ run.issue_number }} in Kulp{% endblock %}
+{% block body %}
+<h1>{{ run.repo }}#{{ run.issue_number }}: {{ run.title }}</h1>
+<p><a href="https://github.com/{{ run.repo }}/issues/{{ run.issue_number }}">Read the issue on GitHub</a></p>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if row.status == "awaiting_approval" %}
+<p>Waiting for your decision. Nothing has been posted. <a href="#decide">Go to the decision</a></p>
+{% elif row.status == "approved" %}
+<p>Approved. If nothing appears on GitHub, run <code>kulp resume {{ row.id }}</code>.</p>
+{% elif row.status == "rejected" %}
+<p>Rejected. Nothing will be posted.</p>
+{% elif row.url.startswith("https://") %}
+<p>Posted. <a href="{{ row.url }}">See it on GitHub</a></p>
+{% else %}
+<p>Status: {{ row.status }}</p>
+{% endif %}
+
+{% if run.culprit %}
+<h2>Commit {{ run.culprit.sha[:12] }} broke it</h2>
+<p>{{ run.culprit.subject }}</p>
+{% else %}
+<h2>Not sure which commit broke it</h2>
+<p class="said">{{ run.reason }}</p>
+{% if run.suspect %}<p>Suspect, not confirmed: {{ run.suspect.sha[:12] }} {{ run.suspect.subject }}</p>{% endif %}
+{% endif %}
+{% if run.explanation %}<p class="said">{{ run.explanation }}</p>{% endif %}
+{% set commit = run.culprit or run.suspect %}
+{% if commit %}<details><summary>What the commit changed</summary>{{ diff(commit.diff) }}</details>{% endif %}
+
+<h2>{% if run.fix_diff %}Proposed fix, {{ "the commit undone" if run.fix_source == "revert" else "written by a model" }}{% else %}No fix{% endif %}</h2>
+{% if run.suite_note %}<p class="said">{{ run.suite_note }}</p>{% endif %}
+{% if run.fix_diff %}{{ diff(run.fix_diff) }}{% endif %}
+
+<h2>The test that shows the bug</h2>
+{% if run.head_run %}<p>On <code>{{ run.head_sha[:12] }}</code> it {{ result(run.head_run) }}</p>{% endif %}
+{% if run.test_after %}<p>With the fix it {{ result(run.test_after) }}</p>{% endif %}
+{% if run.test %}<p class="quiet">{{ run.test.path }}</p><pre tabindex="0"><code>{{ run.test.code }}</code></pre>{% endif %}
+
+<h2 id="decide">{% if row.status == "awaiting_approval" %}Your decision{% else %}The comment{% endif %}</h2>
+{% if row.status == "awaiting_approval" %}
+<form method="post" action="{{ url_for('decide', run_id=row.id) }}">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <label for="comment">Comment to post on the issue</label>
+  <textarea id="comment" name="comment" rows="12" maxlength="65536">{{ run.comment }}</textarea>
+  {% if run.fix_diff %}<label class="check"><input type="checkbox" name="open_pr"> Also open a draft pull request with the fix</label>{% endif %}
+  {# The first button is the one Enter presses, so it is the harmless one. #}
+  <button name="action" value="edit">Save edits</button>
+  <button name="action" value="approve" class="go">Approve</button>
+  <button name="action" value="reject">Reject</button>
+</form>
+{% else %}
+<p class="said">{{ row.decision.comment if row.decision else run.comment }}</p>
+{% endif %}
+{% endblock %}

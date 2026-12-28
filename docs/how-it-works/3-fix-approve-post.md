@@ -2,7 +2,7 @@
 
 **Goal:** a maintainer sees the evidence and approves before anything reaches GitHub.
 
-**Built:** tasks 1 to 3 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), and [the pause for approval](#waiting-for-approval). The review page and the posting are not built. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
+**Built:** tasks 1 to 4 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), [the pause for approval](#waiting-for-approval) and [the review page](#the-review-page). The posting is not built. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
 
 ## Explain and fix
 
@@ -125,7 +125,35 @@ flowchart TD
 
 **Stopping part way is safe.** If posting fails, the next `resume` runs only the posting, with the decision the database holds then. A run that has finished stays finished. Two `resume` calls at the very same moment are not guarded here; the posting step will have to check GitHub for its own comment first.
 
-`post` is a placeholder until task 6: an approved run ends as `approved` and nothing reaches GitHub. Until the review page (task 4) exists, nothing can record a decision either.
+`post` is a placeholder until task 6: an approved run ends as `approved` and nothing reaches GitHub.
+
+## The review page
+
+```
+uv run --env-file .env kulp serve
+```
+
+[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It shows the culprit and its diff, the explanation, the fix and what the project's tests said, the new test before and after, and the draft comment to edit.
+
+| Button | Does |
+|---|---|
+| Save edits | keeps the comment; the run stays waiting |
+| Approve | records the decision, then carries the run on in the background |
+| Reject | records the decision; nothing is posted |
+
+The page imports Flask and the run table only, so it can be deployed without LangGraph or any model library; a test holds it to that. Carrying a run on needs those, which is why `create_app` is handed a `resume` function: `kulp serve` passes one that calls the graph.
+
+**This page is what stands between the model's words and your GitHub account**, so:
+
+- A password signs you in (12 characters at least; use 20 or more). The key that signs the cookie must be 32 at least, because whoever guesses it needs no password.
+- Every decision carries a token from your session, so another site cannot post the form for you. The cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` everywhere except `kulp serve`, which listens on your machine only.
+- The issue, the test and the model's text are all untrusted. They are escaped, and the page allows no script at all.
+- No other site may frame the page, so nobody can trick a click onto Approve.
+- Enter in the form presses **Save edits**, the harmless button.
+
+There is no limit on wrong passwords, so the password has to be long.
+
+**If carrying on fails** (GitHub down, say), the run goes back to waiting so Approve can be clicked again. A rejection is never undone. If `kulp serve` is stopped in the middle, run `kulp resume <run-id>`.
 
 ## On real bugs
 
@@ -176,11 +204,15 @@ These came out of the real runs. The first three would have broken any use of Ku
 6. Why does the guard sit in the `UPDATE` statement and not in an `if` before it?
 7. Why is there a `kulp_runs` table when the checkpoint already holds everything?
 8. Why does `approve` not write the review itself before calling `interrupt()`?
+9. Why does `create_app` take a `resume` function instead of calling the graph?
+10. Why is Save edits the first button?
 
 <details><summary>Answers</summary>
 
 6. Between the `if` and the write, a second click could pass the same `if`.
 7. The review page must be small: reading checkpoints would pull in LangGraph and depend on its storage format.
 8. Resuming runs the step that was interrupted again, so the write would happen twice.
+9. Calling the graph would make the page import LangGraph and everything behind it.
+10. Enter presses the first button, and an accidental Enter must not approve.
 
 </details>

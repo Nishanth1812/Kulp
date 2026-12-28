@@ -1,0 +1,257 @@
+import re
+import subprocess
+import sys
+
+import pytest
+
+from kulp.deps import Deps
+from kulp.models import Culprit, Fix, ReproTest, RunResult, RunState
+from kulp.nodes.approve import publish_review
+from kulp.web.app import create_app
+from tests.fixtures.fakes import MemoryStore, bug_report
+
+PASSWORD, SECRET = "correct horse battery", "k" * 32
+
+
+def a_run(**fields) -> RunState:
+    """A finished run, as the review step would be given it."""
+    return RunState(
+        **{
+            "run_id": "r",
+            "issue_url": "https://github.com/o/r/issues/7",
+            "head_sha": "abc123def456789",
+            "status": "culprit_found",
+            "report": bug_report(repo="o/r", issue_number=7, title="parse fails on leap days"),
+            "test": ReproTest(path="tests/test_kulp_7.py", code="def test_leap():\n    parse('29-02')"),
+            "head_run": RunResult(outcome="failed", exception_type="ValueError", message="ValueError: bad date"),
+            "culprit": Culprit(sha="0123456789abcdef", subject="Rename separate()", diff="-old line\n+new line"),
+            "explanation": "It renamed the function but not its caller.",
+            "fix": Fix(files={"a.py": "x"}, diff="@@ -1 +1 @@\n-x = 0\n+x = 1", source="model"),
+            "test_after": RunResult(outcome="passed"),
+            "suite_note": "the project's tests pass with the fix",
+            **fields,
+        }
+    )
+
+
+def stored(**fields) -> MemoryStore:
+    store = MemoryStore()
+    publish_review(a_run(**fields), Deps(None, None, None, None, store=store))
+    return store
+
+
+@pytest.fixture
+def store():
+    return stored()
+
+
+@pytest.fixture
+def resumed():
+    return []
+
+
+def client_for(store, resumed):
+    app = create_app(store, resumed.append, PASSWORD, SECRET)
+    app.testing = True
+    return app.test_client()
+
+
+@pytest.fixture
+def client(store, resumed):
+    return client_for(store, resumed)
+
+
+def sign_in(client):
+    client.post("/login", data={"password": PASSWORD}, base_url="https://localhost")
+    return client
+
+
+@pytest.fixture
+def logged_in(client):
+    return sign_in(client)
+
+
+def get(client, path="/runs/r"):
+    return client.get(path, base_url="https://localhost")
+
+
+def decide(client, action="approve", comment="Looks right.", csrf=None, **extra):
+    if csrf is None:
+        csrf = re.search(rb'name="csrf" value="([^"]+)"', get(client).data).group(1).decode()
+    data = {"action": action, "comment": comment, "csrf": csrf, **extra}
+    return client.post("/runs/r/decision", data=data, base_url="https://localhost")
+
+
+def test_logged_out_is_redirected_and_sees_nothing(client, store, resumed):
+    response = get(client)
+    assert response.status_code == 302 and response.location == "/login?next=/runs/r"
+    assert b"leap" not in response.data
+    posted = client.post("/runs/r/decision", data={"action": "approve", "comment": "x"})
+    assert posted.status_code == 302 and store.get("r")["status"] == "awaiting_approval" and resumed == []
+
+
+def test_signing_in_goes_back_to_the_run(client):
+    response = client.post("/login?next=/runs/r", data={"password": PASSWORD})
+    assert response.status_code == 302 and response.location == "/runs/r"
+
+
+@pytest.mark.parametrize("after", ["https://evil.example", "//evil.example", "/runs/r/../../x", "/login"])
+def test_signing_in_never_goes_somewhere_else(client, after):
+    response = client.post("/login", query_string={"next": after}, data={"password": PASSWORD})
+    assert response.location == "/login"
+
+
+def test_signed_in_with_nowhere_to_go_says_what_to_do(logged_in):
+    assert b"link Kulp printed" in get(logged_in, "/login").data
+
+
+@pytest.mark.parametrize("password", ["wrong", "", "correct horse battery ", "pässwörd"])
+def test_wrong_password_is_refused(client, password):
+    response = client.post("/login", data={"password": password})
+    assert response.status_code == 401 and b"not the password" in response.data
+    assert get(client).status_code == 302
+
+
+def test_the_session_cookie_is_locked_down(client):
+    response = client.post("/login", data={"password": PASSWORD}, base_url="https://localhost")
+    cookie = response.headers["Set-Cookie"]
+    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie
+
+
+@pytest.mark.parametrize("password,secret", [("short", SECRET), ("", SECRET), (PASSWORD, "short"), (PASSWORD, "")])
+def test_a_weak_password_or_key_will_not_start(password, secret):
+    with pytest.raises(ValueError, match="at least"):
+        create_app(MemoryStore(), print, password, secret)
+
+
+def test_page_shows_test_culprit_results_and_fix(logged_in):
+    response = get(logged_in)
+    page = response.get_data(as_text=True)
+    for wanted in (
+        "o/r#7",
+        "parse fails on leap days",
+        "https://github.com/o/r/issues/7",
+        "0123456789ab",
+        "Rename separate()",
+        "It renamed the function but not its caller.",
+        "def test_leap():",
+        "ValueError: bad date",
+        "passed",
+        "+x = 1",
+        "the project&#39;s tests pass with the fix",
+        "written by a model",
+        '<label for="comment">',
+        'value="approve"',
+        'value="edit"',
+        'value="reject"',
+        'name="open_pr"',
+    ):
+        assert wanted in page, wanted
+    assert page.index('value="edit"') < page.index('value="approve"')  # Enter must not approve
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+
+
+def test_an_unsure_run_shows_why_and_offers_no_pull_request(resumed):
+    store = stored(status="not_sure", reason="the test is flaky", culprit=None, explanation="", fix=None,
+                   test_after=None, suite_note="")  # fmt: skip
+    page = get(sign_in(client_for(store, resumed))).get_data(as_text=True)
+    assert "the test is flaky" in page and "def test_leap():" in page and 'name="open_pr"' not in page
+
+
+def test_a_suspect_is_named_as_one(resumed):
+    suspect = Culprit(sha="fedcba9876543210", subject="Move things", diff="+x")
+    store = stored(status="not_sure", reason="cannot be undone", culprit=None, suspect=suspect, fix=None)
+    page = get(sign_in(client_for(store, resumed))).get_data(as_text=True)
+    assert "Suspect, not confirmed" in page and "fedcba987654" in page
+
+
+def test_post_without_csrf_token_is_400(logged_in, store, resumed):
+    for csrf in ("", "wrong", "wröng"):
+        assert decide(logged_in, csrf=csrf).status_code == 400
+    assert store.get("r")["status"] == "awaiting_approval" and resumed == []
+
+
+@pytest.mark.parametrize("action,comment", [("delete", "x"), ("", "x"), ("approve", "x" * 65_537)])
+def test_a_request_that_makes_no_sense_is_400(logged_in, store, resumed, action, comment):
+    assert decide(logged_in, action, comment).status_code == 400
+    assert store.get("r")["status"] == "awaiting_approval" and resumed == []
+
+
+def test_approve_saves_edited_comment_and_resumes_once(logged_in, store, resumed):
+    response = decide(logged_in, comment="Line one.\r\nLine two.")
+    assert response.status_code == 303 and response.location == "/runs/r"
+    row = store.get("r")
+    assert row["status"] == "approved" and resumed == ["r"]
+    assert row["decision"] == {"action": "approve", "comment": "Line one.\nLine two.", "open_pr": False}
+    assert row["payload"]["comment"] == "Line one.\nLine two."
+    page = get(logged_in).get_data(as_text=True)
+    assert "Line one." in page and "kulp resume r" in page and "<textarea" not in page
+
+
+def test_approve_can_ask_for_a_draft_pull_request(logged_in, store):
+    decide(logged_in, open_pr="on")
+    assert store.get("r")["decision"]["open_pr"] is True
+
+
+def test_an_empty_comment_cannot_be_approved(logged_in, store, resumed):
+    response = decide(logged_in, comment="  \n ")
+    assert response.status_code == 400 and b"comment is empty" in response.data
+    assert store.get("r")["status"] == "awaiting_approval" and resumed == []
+
+
+def test_second_approve_is_409_and_does_not_resume(logged_in, store, resumed):
+    token = re.search(rb'name="csrf" value="([^"]+)"', get(logged_in).data).group(1).decode()
+    decide(logged_in, csrf=token, comment="first")
+    for action in ("approve", "reject", "edit"):
+        response = decide(logged_in, action, "second", csrf=token)
+        assert response.status_code == 409 and b"already been decided" in response.data
+    assert resumed == ["r"] and store.get("r")["payload"]["comment"] == "first"
+
+
+def test_edit_saves_without_resuming(logged_in, store, resumed):
+    assert decide(logged_in, "edit", "Reworded.").status_code == 303
+    row = store.get("r")
+    assert (row["status"], row["payload"]["comment"], row["decision"]) == ("awaiting_approval", "Reworded.", None)
+    assert resumed == [] and "Reworded." in get(logged_in).get_data(as_text=True)
+
+
+def test_reject_is_recorded_and_the_run_is_finished(logged_in, store, resumed):
+    assert decide(logged_in, "reject", "", open_pr="on").status_code == 303
+    row = store.get("r")
+    assert row["status"] == "rejected" and row["decision"]["open_pr"] is False and resumed == ["r"]
+    assert b"Rejected" in get(logged_in).data
+
+
+def test_a_posted_run_links_to_the_comment(logged_in, store):
+    store.mark("r", "posted", "https://github.com/o/r/issues/7#issuecomment-1")
+    assert b'href="https://github.com/o/r/issues/7#issuecomment-1"' in get(logged_in).data
+
+
+def test_issue_text_is_escaped(resumed):
+    bad = "<script>x</script>"
+    store = stored(
+        report=bug_report(repo="o/r", issue_number=7, title=bad),
+        explanation=bad,
+        culprit=Culprit(sha="a" * 40, subject=bad, diff="+" + bad),
+        fix=Fix(files={}, diff="+" + bad, source="revert"),
+        test=ReproTest(path=bad, code=bad),
+    )
+    page = get(sign_in(client_for(store, resumed))).data
+    assert b"<script>x" not in page and b"&lt;script&gt;x" in page
+
+
+def test_unknown_run_is_404(logged_in):
+    assert get(logged_in, "/runs/nope").status_code == 404
+    token = re.search(rb'name="csrf" value="([^"]+)"', get(logged_in).data).group(1).decode()
+    data = {"action": "approve", "comment": "x", "csrf": token}
+    assert logged_in.post("/runs/nope/decision", data=data, base_url="https://localhost").status_code == 404
+
+
+def test_importing_app_does_not_load_agent_packages():
+    code = (
+        "import sys, kulp.web.app\n"
+        "print([m for m in ('langgraph', 'openai', 'mcp', 'langfuse', 'psycopg_pool') if m in sys.modules])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"

@@ -1,0 +1,107 @@
+"""The review page. It reads and writes the run table only, so it can be deployed without the agent's packages."""
+
+import hmac
+import re
+import secrets
+from collections.abc import Callable
+from functools import wraps
+
+from flask import Flask, abort, redirect, render_template, request, session, url_for
+
+from kulp.models import Decision
+
+COMMENT_LIMIT = 65_536  # the longest comment GitHub takes
+HEADERS = {
+    # No scripts, nothing from elsewhere, and nobody may put the Approve button inside their own page.
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    ),
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+def _same(given: str, expected: str) -> bool:
+    """Compared in constant time, so that a guess learns nothing from how long it took."""
+    return hmac.compare_digest(given.encode(), expected.encode())
+
+
+def create_app(store, resume: Callable[[str], None], password: str, secret_key: str) -> Flask:
+    """`store` is a Store; `resume` carries a decided run on, and must not make the request wait."""
+    if len(password) < 12:
+        raise ValueError("KULP_WEB_PASSWORD must be at least 12 characters")
+    if len(secret_key) < 32:  # whoever can guess it can sign themselves in
+        raise ValueError("KULP_SECRET_KEY must be at least 32 characters")
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=secret_key,
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        MAX_CONTENT_LENGTH=1_000_000,
+        MAX_FORM_MEMORY_SIZE=1_000_000,
+    )
+
+    @app.after_request
+    def harden(response):
+        response.headers.update(HEADERS)
+        return response
+
+    def signed_in(view):
+        @wraps(view)
+        def guarded(run_id):
+            if not session.get("signed_in"):
+                return redirect(url_for("login", next=url_for("show", run_id=run_id)))
+            return view(run_id)
+
+        return guarded
+
+    def page(run_id: str, message: str = "", status: int = 200):
+        row = store.get(run_id) or abort(404)
+        return render_template("run.html", row=row, run=row["payload"], message=message), status
+
+    # shortcut: no login rate limit, use a 20+ character random password; add a limiter if the page gets more users
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        after = request.args.get("next", "")
+        if not re.fullmatch(r"/runs/[\w-]+", after):  # never send someone to another site
+            after = ""
+        wrong = False
+        if request.method == "POST":
+            if _same(request.form.get("password", ""), password):
+                session.clear()
+                session.update(signed_in=True, csrf=secrets.token_urlsafe(32))
+                return redirect(after or url_for("login"))
+            wrong = True
+        return render_template("login.html", wrong=wrong), 401 if wrong else 200
+
+    @app.get("/runs/<run_id>")
+    @signed_in
+    def show(run_id):
+        return page(run_id)
+
+    @app.post("/runs/<run_id>/decision")
+    @signed_in
+    def decide(run_id):
+        if not _same(request.form.get("csrf", ""), session["csrf"]):
+            abort(400)
+        action = request.form.get("action")
+        comment = request.form.get("comment", "").replace("\r\n", "\n")  # browsers send Windows line ends
+        if action not in ("approve", "edit", "reject") or len(comment) > COMMENT_LIMIT:
+            abort(400)
+        if not store.get(run_id):
+            abort(404)
+        if action == "approve" and not comment.strip():
+            return page(run_id, "Nothing was approved: the comment is empty.", 400)
+        taken = store.save_comment(run_id, comment)
+        if taken and action != "edit":
+            open_pr = action == "approve" and "open_pr" in request.form
+            taken = store.decide(run_id, Decision(action=action, comment=comment, open_pr=open_pr))
+            if taken:
+                resume(run_id)
+        if not taken:
+            return page(run_id, "This run has already been decided. Nothing was changed.", 409)
+        return redirect(url_for("show", run_id=run_id), 303)
+
+    return app

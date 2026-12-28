@@ -32,7 +32,13 @@ Add `--ref SHA` to reproduce against an older commit, for example one from befor
 | 2 | No answer: could not reproduce, or reproduced but not sure of the commit. The test is printed, and a suspect if one could not be confirmed |
 | 1 | Something went wrong; the message says what |
 
-`kulp resume <run-id>` carries on a run once a decision about it is stored. The review page that stores one is not built yet.
+To decide about a saved run, set `KULP_WEB_PASSWORD` and `KULP_SECRET_KEY` (see `.env.example`) and start the review page, then open the address `run` printed:
+
+```
+uv run --env-file .env kulp serve
+```
+
+Approving carries the run on by itself; `kulp resume <run-id>` does the same by hand. Posting to GitHub is not built yet.
 
 A run can take a long time: finding the commit installs and tests many old commits, and each takes a minute or two on a laptop. Progress is printed as it goes, to stderr, so stdout holds only the answer. Every checkout and its image are removed by the time the run ends; the environments of installed packages (`kulp-env` images) are kept for next time.
 
