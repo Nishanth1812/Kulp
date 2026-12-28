@@ -8,7 +8,7 @@ from kulp.analysis.patch import changed_definitions, definition_source, replace_
 from kulp.deps import Deps
 from kulp.models import Fix, RunResult, RunState
 from kulp.services.gitrepo import commit_date, commit_files, diff_between, revert_on
-from kulp.services.llm import LLMError, ask, parse_code, parse_explanation
+from kulp.services.llm import LLMError, LLMTimeout, ask, parse_code, parse_explanation
 
 log = logging.getLogger(__name__)
 
@@ -123,13 +123,22 @@ def _find_fix(state: RunState, deps: Deps, places: Places) -> tuple[Fix | None, 
     verdicts: dict[str, tuple[RunResult | None, str]] = {}  # diff -> what running it showed
     problems: dict[tuple[str, str], str] = {}
     last = ""
+    slow = 0  # replies in a row that did not come in time
     try:
         for number in range(deps.settings.attempts if functions else 0):
             path, name, source = functions[number % len(functions)]
             log.info("  model attempt %d of %d: rewriting %s", number + 1, deps.settings.attempts, name)
             prompt = _rewrite_prompt(state, path, source, problems.get((path, name), ""), limit)
             temperature = 0.0 if number < len(functions) else 0.7
-            code = ask(deps.llm, SYSTEM, prompt, "fix", parse_code, temperature=temperature)
+            try:
+                code = ask(deps.llm, SYSTEM, prompt, "fix", parse_code, temperature=temperature)
+            except LLMTimeout as error:
+                slow += 1
+                if slow == 2:
+                    raise
+                log.info("  %s", error)
+                continue
+            slow = 0
             if code is None:
                 problems[path, name] = "the reply had no Python code block"
                 continue

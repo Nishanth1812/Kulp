@@ -21,6 +21,7 @@ OPTIONAL = {
     "workdir": "KULP_WORKDIR",
     "context_chars": "KULP_CONTEXT_CHARS",
     "attempts": "KULP_ATTEMPTS",
+    "model_timeout_s": "KULP_MODEL_TIMEOUT_S",
     "github_token": "GITHUB_TOKEN",
     "database_url": "DATABASE_URL",
 }
@@ -34,6 +35,7 @@ class Settings(BaseModel):
     repeats: int = 3  # test runs per commit when bisecting
     context_chars: int = Field(12_000, ge=1000)  # largest prompt sent to the model
     attempts: int = Field(8, ge=1)  # model samples per step
+    model_timeout_s: float = Field(600, gt=0)  # longest wait for one reply, retries included
     github_token: str | None = Field(None, repr=False)
     database_url: str | None = Field(None, repr=False)
 

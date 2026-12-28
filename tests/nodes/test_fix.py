@@ -7,7 +7,7 @@ from kulp.deps import Deps
 from kulp.models import Culprit, ReproTest, RunResult, RunState
 from kulp.nodes.fix import explain_fix
 from kulp.services.gitrepo import read_file
-from kulp.services.llm import LLMError
+from kulp.services.llm import LLMError, LLMTimeout
 from tests.fixtures.fakes import FakeLLM, FakeSandbox, bug_report, git, make_repo
 
 GOOD = "def add(a, b):\n    return a + b\n\n\ndef double(a):\n    return a * 2\n"
@@ -203,6 +203,38 @@ def test_a_model_that_cannot_be_reached_still_gets_the_revert(state):
     used.llm.complete = down
     out = explain_fix(state, used)
     assert out["fix"].source == "revert" and out["explanation"].startswith("Commit ")
+
+
+def never_answers(used, *calls):
+    """Make those model calls, counted from 1, time out. Returns a list with one entry per call made."""
+    answer, made = used.llm.complete, []
+
+    def complete(*args, **kwargs):
+        made.append(args)
+        if len(made) in calls:
+            raise LLMTimeout("No answer within 600 seconds")
+        return answer(*args, **kwargs)
+
+    used.llm.complete = complete
+    return made
+
+
+def test_one_slow_reply_costs_only_its_own_attempt(state):
+    used = deps([WHY, FIXED])
+    asked = never_answers(used, 2)
+    assert explain_fix(state, used)["fix"].source == "model" and len(asked) == 3
+
+
+def test_two_slow_replies_in_a_row_end_the_model_attempts(state):
+    used = deps([WHY, FIXED], attempts=5)
+    asked = never_answers(used, 2, 3)
+    assert explain_fix(state, used)["fix"].source == "revert" and len(asked) == 3
+
+
+def test_slow_replies_that_are_apart_do_not_add_up(state):
+    used = deps([WHY, USELESS, FIXED], attempts=4)
+    asked = never_answers(used, 2, 4)
+    assert explain_fix(state, used)["fix"].source == "model" and len(asked) == 5
 
 
 def test_a_sandbox_that_dies_keeps_the_explanation(state):

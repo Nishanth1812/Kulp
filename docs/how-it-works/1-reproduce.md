@@ -141,7 +141,7 @@ A weak model cannot be trusted to return JSON, so the program asks for one of th
 
 If the reply cannot be read, `ask` asks once more and names the format. After that it returns `None`, and the caller must treat that as "no answer", never as a guess. All three parsers throw away a reasoning model's `<think>` text first.
 
-There are two clients behind the same `complete` method, picked by `make_llm`. Groq and OpenRouter use the `openai` library; Gemini uses Google's. Both wait and retry on rate limits. If the provider still gives nothing, they raise `LLMError`, which means "the service failed", not "the model answered badly".
+There are two clients behind the same `complete` method, picked by `make_llm`. Groq and OpenRouter use the `openai` library; Gemini uses Google's. Both wait and retry on rate limits. If the provider still gives nothing, they raise `LLMError`, which means "the service failed", not "the model answered badly". One reply, retries included, may take `KULP_MODEL_TIMEOUT_S` seconds (600); after that the call raises `LLMTimeout`, a kind of `LLMError`. The libraries' own timeouts are not enough: a provider can keep a busy request alive for ever by sending blank lines.
 
 **Tracing.** With `LANGFUSE_*` keys set, every call is recorded in Langfuse, including the prompt. Prompts contain the issue and code from the target project. Without keys, nothing is sent and nothing is printed.
 

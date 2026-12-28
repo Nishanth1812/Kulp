@@ -58,7 +58,7 @@ The model is asked for one function at a time, which it can see whole. A functio
 - wrong indentation is redone
 - decorators the model left off are kept, so a `@property` stays a property
 
-A rejected reply is told why in the next question, and the same change is never run twice. If nothing passes, the undone culprit needs no model at all.
+A rejected reply is told why in the next question, and the same change is never run twice. A reply that does not come in time costs that attempt only; two in a row end the model attempts. If nothing passes, the undone culprit needs no model at all.
 
 ### A candidate is a commit
 

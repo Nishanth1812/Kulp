@@ -88,3 +88,10 @@ def test_a_context_too_small_to_hold_a_question_is_refused(value, ok):
     else:
         with pytest.raises(ValueError, match="context_chars"):
             Settings.from_env(env)
+
+
+def test_how_long_a_model_may_take():
+    assert Settings.from_env(MINIMAL).model_timeout_s == 600
+    assert Settings.from_env(MINIMAL | {"KULP_MODEL_TIMEOUT_S": "30"}).model_timeout_s == 30
+    with pytest.raises(ValueError, match="model_timeout_s"):
+        Settings.from_env(MINIMAL | {"KULP_MODEL_TIMEOUT_S": "0"})

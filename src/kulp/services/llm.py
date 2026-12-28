@@ -4,10 +4,14 @@ Weak models are unreliable with JSON and tool calls, so the answers asked for ar
 a code block, YES or NO, or `NAME: value` lines.
 """
 
+import contextvars
 import logging
 import os
+import queue
 import re
+import threading
 from collections.abc import Callable, MutableMapping
+from functools import partial
 from typing import Protocol, TypeVar
 
 import openai
@@ -38,6 +42,36 @@ class LLMError(Exception):
     """The provider gave no answer: rate limit, outage, bad key or unusable reply."""
 
 
+class LLMTimeout(LLMError):
+    """No answer in time. The next question may well be answered."""
+
+
+def _within(seconds: float, call: Callable):
+    """`call()`, given up on after `seconds`.
+
+    The provider's library cannot do this: a server that keeps sending blank lines while a model
+    is busy never trips its timeout.
+    shortcut: the request is left running, not cancelled; fine while a run is one short-lived process.
+    """
+    done: queue.Queue = queue.Queue()
+    context = contextvars.copy_context()  # so the call is still traced as part of this run
+
+    def work():
+        try:
+            done.put((context.run(call), None))
+        except BaseException as error:  # handed back to whoever asked
+            done.put((None, error))
+
+    threading.Thread(target=work, daemon=True).start()
+    try:
+        answer, error = done.get(timeout=seconds)
+    except queue.Empty:
+        raise LLMTimeout(f"No answer within {seconds:g} seconds") from None
+    if error:
+        raise error
+    return answer
+
+
 class LLM(Protocol):
     def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str: ...
 
@@ -48,16 +82,19 @@ class OpenAIStyleLLM:
     def __init__(self, settings: Settings, client=None):
         base_url, _ = PROVIDERS[settings.provider]
         self.model = settings.model
+        self.timeout_s = settings.model_timeout_s
         # The client waits and retries by itself on rate limits and server errors.
         self.client = client or OpenAI(api_key=settings.llm_api_key, base_url=base_url, max_retries=5)
 
     def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        # `name` labels the trace; the wrapper does not send it to the provider.
+        request = partial(
+            self.client.chat.completions.create,
+            name=name, model=self.model, messages=messages, temperature=temperature,
+        )  # fmt: skip
         try:
-            # `name` labels the trace; the wrapper does not send it to the provider.
-            response = self.client.chat.completions.create(
-                name=name, model=self.model, messages=messages, temperature=temperature
-            )
+            response = _within(self.timeout_s, request)
         except openai.OpenAIError as error:
             raise LLMError(f"{type(error).__name__}: {error}") from error
         choices = getattr(response, "choices", None)
@@ -71,6 +108,7 @@ class GeminiLLM:
 
     def __init__(self, settings: Settings, client=None):
         self.model = settings.model
+        self.timeout_s = settings.model_timeout_s
         self.client = client or genai.Client(
             api_key=settings.llm_api_key,
             http_options=types.HttpOptions(
@@ -85,10 +123,15 @@ class GeminiLLM:
         with get_client().start_as_current_observation(
             as_type="generation", name=name, model=self.model, input=[system, user]
         ) as trace:
+            request = partial(
+                self.client.interactions.create,
+                model=self.model, system_instruction=system, input=user, store=False,
+            )  # fmt: skip
             try:
-                reply = self.client.interactions.create(
-                    model=self.model, system_instruction=system, input=user, store=False
-                )
+                reply = _within(self.timeout_s, request)
+            except LLMTimeout as error:
+                trace.update(level="ERROR", status_message=str(error))
+                raise
             except Exception as error:  # the library has no single base error
                 trace.update(level="ERROR", status_message=str(error))
                 raise LLMError(f"{type(error).__name__}: {error}") from error

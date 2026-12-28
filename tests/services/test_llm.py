@@ -1,3 +1,4 @@
+import contextvars
 import json
 import threading
 from functools import partial
@@ -11,6 +12,7 @@ from kulp.config import Settings
 from kulp.services.llm import (
     GeminiLLM,
     LLMError,
+    LLMTimeout,
     OpenAIStyleLLM,
     ask,
     configure_tracing,
@@ -266,3 +268,39 @@ def test_ask_says_what_an_explanation_must_look_like():
     llm = FakeLLM(["", "It subtracts."])
     assert ask(llm, "s", "u", "n", parse_explanation) == "It subtracts."
     assert "three plain sentences" in llm.prompts[1]
+
+
+def waiting(provider, release):
+    """A client of `provider` whose answer does not come until `release` is set."""
+
+    def create(**kwargs):
+        release.wait(30)
+
+    if provider == "gemini":
+        return SimpleNamespace(interactions=SimpleNamespace(create=create))
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+@pytest.mark.parametrize("provider, kind", [("openrouter", OpenAIStyleLLM), ("gemini", GeminiLLM)])
+def test_a_reply_that_takes_too_long_is_given_up_on(provider, kind):
+    # A provider can keep the connection busy for ever, so its own timeout never fires.
+    release = threading.Event()
+    llm = kind(settings(provider).model_copy(update={"model_timeout_s": 0.2}), client=waiting(provider, release))
+    with pytest.raises(LLMTimeout, match="No answer within 0.2 seconds"):
+        llm.complete("s", "u", "n")
+    release.set()
+    assert issubclass(LLMTimeout, LLMError)
+
+
+def test_the_call_keeps_the_callers_context():  # which is how it joins the run's trace
+    step = contextvars.ContextVar("step", default=None)
+    step.set("fix")
+    seen = []
+
+    def create(**kwargs):
+        seen.append(step.get())
+        return completion("ok")
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    assert OpenAIStyleLLM(settings(), client=client).complete("s", "u", "n") == "ok"
+    assert seen == ["fix"]
