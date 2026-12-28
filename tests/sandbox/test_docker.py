@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -154,6 +155,22 @@ def test_a_container_stops_itself_if_kulp_dies(tmp_path):
         argv = fake.argv(step)
         start = argv.index("sh")
         assert argv[start - 4 : start] == ["timeout", "-k", "10", seconds]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the sandbox is always Linux")
+def test_writing_up_a_recursion_error_does_not_hang_the_suite(tmp_path):
+    # To shorten a recursive traceback, pytest compares local variables with ==, which a project's
+    # own objects may answer very slowly: pyparsing parses again, for over 13 minutes.
+    (tmp_path / "test_x.py").write_text(
+        "import time\n\nclass Slow:\n    def __eq__(self, other):\n        time.sleep(60)\n        return False\n\n"
+        "def dig(x):\n    dig(Slow())\n\ndef test_recursion():\n    dig(Slow())\n\ndef test_next():\n    pass\n",
+        encoding="utf-8",
+    )
+    script = TEST_SCRIPT.replace("/env/bin/python", sys.executable).replace("/tmp/", f"{tmp_path}/")
+    argv = ["sh", "-c", script, "sh", ".", "keep", "MARK", docker.LIMIT_PLUGIN]
+    done = subprocess.run(argv, cwd=tmp_path, capture_output=True, timeout=30)
+    result = parse_junit(done.stdout.decode().partition("\nMARK\n")[2])
+    assert result.failed_ids == ["test_x::test_recursion"] and result.passed == 1
 
 
 def test_timeout_kills_container(tmp_path):

@@ -61,16 +61,18 @@ GIT_SETTINGS = [
 LIMIT_PLUGIN = Path(__file__).with_name("limit_plugin.py").read_text(encoding="utf-8")
 
 # $1 is the test path, $2 says whether to write stdin there first, $3 separates the log from the report,
-# and $4, when given, is a pytest plugin to run with.
+# and $4 is given only for the whole suite: a pytest plugin that limits each test. A suite run also asks
+# for Python's own tracebacks. pytest's compare local variables with == to cut a recursion short, which
+# a project's objects can answer so slowly that the report is never written.
 TEST_SCRIPT = """
 if [ "$2" = write ]; then mkdir -p "$(dirname "$1")" && cat > "$1" || exit 70; fi
-plugin=
+suite=
 if [ -n "$4" ]; then
   mkdir -p /tmp/kulp && printf '%s' "$4" > /tmp/kulp/limit_plugin.py
   export PYTHONPATH=/tmp/kulp
-  plugin="-p limit_plugin"
+  suite="-p limit_plugin --tb=native"
 fi
-/env/bin/python -m pytest -q --tb=long -p no:cacheprovider --continue-on-collection-errors $plugin \\
+/env/bin/python -m pytest -q --tb=long -p no:cacheprovider --continue-on-collection-errors $suite \\
     --junitxml=/tmp/report.xml "$1" > /tmp/log 2>&1
 tail -c 4000 /tmp/log
 echo

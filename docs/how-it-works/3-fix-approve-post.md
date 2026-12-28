@@ -35,7 +35,11 @@ Tests that already fail on HEAD are allowed; real projects often have some. If n
 
 Packages are installed as of HEAD's commit date, the same ones the culprit was confirmed with.
 
-One hanging test would keep the whole suite from reporting anything. With the bad commit undone, one of `pyparsing`'s tests ran for 13 minutes without finishing, and the candidate could not be judged. In a suite run only, [sandbox/limit_plugin.py](../../src/kulp/sandbox/limit_plugin.py) now fails any single test that passes 60 seconds, so the rest still run. It repeats the stop every second until the test lets go: that `pyparsing` hang was a runaway recursion that caught its own errors, and a single stop was swallowed. It is not used on the new test: a bug can be a hang.
+Two things can keep a suite run from reporting anything, and both are handled in a suite run only.
+
+**pytest can hang writing up a failure.** To shorten a recursive traceback it compares local variables with `==`, and `pyparsing`'s `==` parses again. With the bad commit undone, one test that failed with a `RecursionError` took over 13 minutes to describe, so the candidate was never judged. A suite run only needs the names of the failed tests, so it asks for Python's own traceback (`--tb=native`), which compares nothing: 1.4 seconds instead of 58 for that test.
+
+**A test can hang.** [sandbox/limit_plugin.py](../../src/kulp/sandbox/limit_plugin.py) fails any single test that passes 60 seconds, so the rest still run. It repeats the stop until the test lets go, because code can swallow one. It is not used on the new test: a bug can be a hang.
 
 ### The parts
 
