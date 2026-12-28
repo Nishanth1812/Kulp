@@ -17,6 +17,22 @@ SUITE_TIMEOUT_S = 1800
 Places = list[tuple[str, str, int]]  # path, qualified name, line on HEAD
 
 
+def _most_added_first(state: RunState, places: Places) -> Places:
+    """The cause is most often where the commit wrote the most, and there are only so many attempts."""
+    culprit = state.culprit.sha
+    added = {
+        path: {line[1:].strip() for line in diff_between(state.repo_dir, f"{culprit}^", culprit, path).splitlines()
+               if line.startswith("+")} - {""}
+        for path in {place[0] for place in places}
+    }  # fmt: skip
+
+    def size(place: tuple[str, str, int]) -> int:
+        source = definition_source(state.repo_dir, place[0], place[1]) or ""
+        return sum(line.strip() in added[place[0]] for line in source.splitlines())
+
+    return sorted(places, key=size, reverse=True)  # equals stay in file order
+
+
 def _explain(state: RunState, deps: Deps, places: Places) -> str:
     """The model's few words on why, followed by where. The places come from git alone."""
     cited = ", ".join(f"`{path}:{line}` ({name})" for path, name, line in places[:10])
@@ -25,7 +41,9 @@ def _explain(state: RunState, deps: Deps, places: Places) -> str:
     issue = "\n".join(filter(None, [report.title, report.summary, report.expected, report.actual]))
     prompt = "\n\n".join(
         [
-            "In at most three plain sentences, say how this commit causes the bug. Do not mention line numbers.",
+            "The bug did not happen before this commit and does happen after it. In the diff, lines starting "
+            "with - are how it worked and lines starting with + are what broke it. In at most three plain "
+            "sentences, say how this commit causes the bug. Do not mention line numbers.",
             f"<issue>\n{issue[: limit // 3]}\n</issue>",
             f"<commit>\n{state.culprit.subject}\n{state.culprit.diff}",
         ]
@@ -180,6 +198,7 @@ def explain_fix(state: RunState, deps: Deps) -> dict:
     places: Places = []
     with suppress(Exception):  # without them there is still an explanation and the undo
         places = changed_definitions(state.repo_dir, state.head_sha, state.culprit.sha)
+        places = _most_added_first(state, places)
     explanation = _explain(state, deps, places)
     try:
         fix, test_after, note = _find_fix(state, deps, places)

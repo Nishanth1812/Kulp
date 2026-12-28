@@ -101,6 +101,24 @@ def test_the_log_says_why_each_attempt_was_rejected(state, caplog):
     assert len(said) == 2 and all("\n" not in line for line in said)  # the undo passed
 
 
+def test_the_function_the_commit_added_most_to_is_tried_first(state, tmp_path):
+    # There are only so many attempts, and a commit can touch more functions than that.
+    good = "def small(a):\n    return a\n\n\ndef add(a, b):\n    return a + b\n"
+    bad = "def small(a):\n    return a or a\n\n\ndef add(a, b):\n    x = a\n    y = b\n    return x - y\n"
+    repo, shas = make_repo(tmp_path / "two", [{"calc.py": good}, {"calc.py": bad}])
+    state.repo_dir, state.head_sha, state.culprit.sha = str(repo), shas[1], shas[1]
+    used = deps([WHY, FIXED], attempts=1)
+    out = explain_fix(state, used)
+    assert '<function file="calc.py">\ndef add' in used.llm.prompts[1] and out["fix"].source == "model"
+    assert out["explanation"].endswith("Changed: `calc.py:5` (add), `calc.py:1` (small)")
+
+
+def test_the_explanation_is_told_which_way_round_the_commit_goes(state):
+    used = deps([WHY, FIXED])
+    explain_fix(state, used)
+    assert "did not happen before this commit" in used.llm.prompts[0]
+
+
 def test_a_reply_that_cannot_be_used_is_told_why_and_not_run(state):
     used = deps([WHY, "```python\ndef other(): ...\n```", FIXED])
     explain_fix(state, used)

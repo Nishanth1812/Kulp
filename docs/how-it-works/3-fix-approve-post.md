@@ -56,7 +56,7 @@ Line numbers come from git and Python's parser. A model's explanation that cites
 
 ### Helping a weak model
 
-The model is asked for one function at a time, which it can see whole. A function too long to show in full is skipped: a model cannot write out what it was not given. Code repairs the usual slips:
+The model is asked for one function at a time, which it can see whole, starting with the one the culprit added the most lines to: there are only so many attempts, and in `pyparsing` the function the real fix changes was ninth in file order, so it was never tried. A function too long to show in full is skipped: a model cannot write out what it was not given. Code repairs the usual slips:
 
 - imports added above the function are dropped (if one was needed, the test fails)
 - wrong indentation is redone
