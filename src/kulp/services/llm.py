@@ -35,6 +35,7 @@ def configure_tracing(env: MutableMapping[str, str] = os.environ) -> None:
 
 configure_tracing()
 
+log = logging.getLogger("kulp")
 T = TypeVar("T")
 
 
@@ -82,6 +83,7 @@ class OpenAIStyleLLM:
     def __init__(self, settings: Settings, client=None):
         base_url, _ = PROVIDERS[settings.provider]
         self.model = settings.model
+        self.provider = settings.provider
         self.timeout_s = settings.model_timeout_s
         # The client waits and retries by itself on rate limits and server errors.
         self.client = client or OpenAI(api_key=settings.llm_api_key, base_url=base_url, max_retries=5)
@@ -93,8 +95,19 @@ class OpenAIStyleLLM:
             self.client.chat.completions.create,
             name=name, model=self.model, messages=messages, temperature=temperature,
         )  # fmt: skip
+
+        def answer():
+            response = request()
+            choices = getattr(response, "choices", None)
+            # A reasoning model can spend its whole reply limit thinking, and the limit cannot be
+            # raised. Groq refuses the setting that asks for less.
+            if self.provider == "openrouter" and choices and getattr(choices[0], "finish_reason", None) == "length":
+                log.info("  the reply was cut off; asking again with less reasoning")
+                return request(extra_body={"reasoning": {"effort": "low"}})
+            return response
+
         try:
-            response = _within(self.timeout_s, request)
+            response = _within(self.timeout_s, answer)
         except openai.OpenAIError as error:
             raise LLMError(f"{type(error).__name__}: {error}") from error
         choices = getattr(response, "choices", None)

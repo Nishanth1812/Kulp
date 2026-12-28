@@ -302,6 +302,8 @@ uv run --env-file .env python -c "from kulp.config import Settings; from kulp.se
 
 **Nothing could be installed on Linux.** `docker cp` keeps the owner a file has on the host, but on Docker Desktop for Windows everything arrives owned by root. Root in the container has no capabilities, so on Linux it could not write into a project owned by another user: builds failed and no new test could be saved. The sandbox now sends its own archive with every file owned by root, rather than giving the container more rights.
 
+**A reasoning model answered nothing.** The weak free model thinks before it answers, and its thinking counts against a reply limit of 8192 tokens that a request cannot raise. On the questions about rewriting a function it used all of it and sent back nothing, 7 times out of 7, which looked like a model that could not write code. On OpenRouter, a reply that is cut off is now asked for once more with less reasoning; that answered 3 times out of 5.
+
 Docker must be running for real runs. The unit tests do not need it.
 
 ## Test yourself

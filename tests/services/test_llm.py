@@ -304,3 +304,34 @@ def test_the_call_keeps_the_callers_context():  # which is how it joins the run'
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     assert OpenAIStyleLLM(settings(), client=client).complete("s", "u", "n") == "ok"
     assert seen == ["fix"]
+
+
+def replies(*answers):
+    """A client that gives each (content, finish_reason) in turn and records what it was sent."""
+    sent, left = [], list(answers)
+
+    def create(**kwargs):
+        sent.append(kwargs)
+        content, reason = left.pop(0)
+        choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=reason)
+        return SimpleNamespace(choices=[choice])
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)), sent=sent)
+
+
+@pytest.mark.parametrize("second", [("the code", "stop"), (None, "length")])
+def test_a_reply_cut_off_by_long_thinking_is_asked_for_again_with_less(second):
+    # A reasoning model can spend its whole reply limit thinking and answer nothing.
+    client = replies((None, "length"), second)
+    answer = OpenAIStyleLLM(settings("openrouter"), client=client).complete("s", "u", "n")
+    assert answer == (second[0] or "") and len(client.sent) == 2  # never a third time
+    first, again = client.sent
+    assert "extra_body" not in first and again["extra_body"] == {"reasoning": {"effort": "low"}}
+    assert {k: v for k, v in again.items() if k != "extra_body"} == first
+
+
+@pytest.mark.parametrize("provider, reason", [("openrouter", "stop"), ("groq", "length")])
+def test_other_replies_are_not_asked_for_again(provider, reason):  # Groq refuses the extra setting
+    client = replies(("partial", reason))
+    assert OpenAIStyleLLM(settings(provider), client=client).complete("s", "u", "n") == "partial"
+    assert len(client.sent) == 1
