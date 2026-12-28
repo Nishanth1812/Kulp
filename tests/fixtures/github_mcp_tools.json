@@ -1,0 +1,89 @@
+{
+  "image": "ghcr.io/github/github-mcp-server:v2.4.2",
+  "tools": {
+    "add_issue_comment": {
+      "required": [
+        "owner",
+        "repo",
+        "issue_number"
+      ],
+      "arguments": [
+        "body",
+        "comment_id",
+        "issue_number",
+        "owner",
+        "reaction",
+        "repo"
+      ]
+    },
+    "create_branch": {
+      "required": [
+        "owner",
+        "repo",
+        "branch"
+      ],
+      "arguments": [
+        "branch",
+        "from_branch",
+        "owner",
+        "repo"
+      ]
+    },
+    "create_pull_request": {
+      "required": [
+        "owner",
+        "repo",
+        "title",
+        "head",
+        "base"
+      ],
+      "arguments": [
+        "base",
+        "body",
+        "draft",
+        "head",
+        "maintainer_can_modify",
+        "owner",
+        "repo",
+        "reviewers",
+        "title"
+      ]
+    },
+    "issue_read": {
+      "required": [
+        "method",
+        "owner",
+        "repo",
+        "issue_number"
+      ],
+      "arguments": [
+        "issue_number",
+        "method",
+        "owner",
+        "page",
+        "perPage",
+        "repo"
+      ]
+    },
+    "push_files": {
+      "required": [
+        "owner",
+        "repo",
+        "branch",
+        "files",
+        "message"
+      ],
+      "arguments": [
+        "branch",
+        "files",
+        "message",
+        "owner",
+        "repo"
+      ],
+      "file_fields": [
+        "content",
+        "path"
+      ]
+    }
+  }
+}

@@ -1,0 +1,73 @@
+"""Write to GitHub through GitHub's own MCP server, which gets only the five tools Kulp uses."""
+
+import json
+import os
+from itertools import count
+
+from mcp import StdioServerParameters
+
+from kulp.sandbox.client import DOCKER_VARS
+from kulp.services.mcp_session import McpSession
+
+IMAGE = "ghcr.io/github/github-mcp-server:v2.4.2"  # tests/fixtures/github_mcp_tools.json was listed from it
+TOOLS = ("issue_read", "add_issue_comment", "create_branch", "push_files", "create_pull_request")
+
+
+class GitHubError(RuntimeError):
+    """A GitHub tool refused or failed."""
+
+
+def server_process(token: str) -> StdioServerParameters:
+    """The official image, limited to TOOLS. Use a fine-grained token for the one repository."""
+    if not token:
+        raise ValueError("a GitHub token is needed to post")
+    env = {name: os.environ[name] for name in DOCKER_VARS if name in os.environ}
+    env["GITHUB_PERSONAL_ACCESS_TOKEN"] = token  # named in the arguments, its value only in the environment
+    arguments = ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "-e", f"GITHUB_TOOLS={','.join(TOOLS)}"]
+    return StdioServerParameters(command="docker", args=[*arguments, IMAGE], env=env)
+
+
+def _where(repo: str) -> dict:
+    owner, name = repo.split("/", 1)  # ValueError if there is no owner
+    return {"owner": owner, "repo": name}
+
+
+class GitHub(McpSession):
+    """`repo` is "owner/name" throughout."""
+
+    def _call(self, tool: str, **arguments) -> str:
+        result, text = self._result(tool, arguments)
+        if result.is_error:
+            raise GitHubError(f"{tool}: {text}")
+        return text
+
+    def comments(self, repo: str, number: int) -> list[dict]:
+        """Every comment on the issue, each with its `body` and `html_url`."""
+        found: list[dict] = []
+        for page in count(1):  # GitHub hands out 100 at most, and 30 unless asked
+            arguments = {"method": "get_comments", "issue_number": number, "page": page, "perPage": 100}
+            batch = json.loads(self._call("issue_read", **_where(repo), **arguments))
+            found += batch
+            if len(batch) < 100:
+                return found
+
+    def comment(self, repo: str, number: int, body: str) -> str:
+        """The new comment's address."""
+        return json.loads(self._call("add_issue_comment", **_where(repo), issue_number=number, body=body))["url"]
+
+    def create_branch(self, repo: str, branch: str) -> None:
+        """From the default branch. A branch already there is fine: an earlier try made it."""
+        try:
+            self._call("create_branch", **_where(repo), branch=branch)
+        except GitHubError as error:
+            if "Reference already exists" not in str(error):
+                raise
+
+    def push_files(self, repo: str, branch: str, files: dict[str, str], message: str) -> None:
+        listed = [{"path": path, "content": content} for path, content in files.items()]
+        self._call("push_files", **_where(repo), branch=branch, files=listed, message=message)
+
+    def open_draft_pr(self, repo: str, title: str, body: str, head: str, base: str) -> str:
+        """The pull request's address. Always a draft: a person decides when it is ready."""
+        arguments = {"title": title, "body": body, "head": head, "base": base, "draft": True}
+        return json.loads(self._call("create_pull_request", **_where(repo), **arguments))["url"]

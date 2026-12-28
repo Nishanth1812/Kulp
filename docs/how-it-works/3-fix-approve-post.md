@@ -2,7 +2,7 @@
 
 **Goal:** a maintainer sees the evidence and approves before anything reaches GitHub.
 
-**Built:** tasks 1 to 4 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), [the pause for approval](#waiting-for-approval) and [the review page](#the-review-page). The posting is not built. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
+**Built:** tasks 1 to 5 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), [the pause for approval](#waiting-for-approval), [the review page](#the-review-page) and [the connection to GitHub](#talking-to-github). The posting step is not built. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
 
 ## Explain and fix
 
@@ -155,6 +155,27 @@ There is no limit on wrong passwords, so the password has to be long.
 
 **If carrying on fails** (GitHub down, say), the run goes back to waiting so Approve can be clicked again. A rejection is never undone. If `kulp serve` is stopped in the middle, run `kulp resume <run-id>`.
 
+## Talking to GitHub
+
+Reading an issue uses GitHub's REST API ([Phase 1](1-reproduce.md)). Writing goes through [GitHub's own MCP server](https://github.com/github/github-mcp-server), run from a pinned image, and [services/github_mcp.py](../../src/kulp/services/github_mcp.py) is the client.
+
+The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp calls, so it cannot merge, delete or change settings even if something asked it to:
+
+| Method | Tool |
+|---|---|
+| `comments` | `issue_read` |
+| `comment` | `add_issue_comment` |
+| `create_branch` | `create_branch` |
+| `push_files` | `push_files` |
+| `open_draft_pr` | `create_pull_request`, always as a draft |
+
+- **The token** is passed in the server's environment, never in its arguments, which other programs can read. Use a fine-grained token for the one repository, with Contents, Issues and Pull requests set to read and write.
+- **Comments are read a page at a time** until a short page: GitHub gives 30 unless asked, and 100 at most. A missed comment would mean posting twice.
+- **A branch that is already there is not an error**, because an earlier, half-finished attempt made it.
+- **The tests use a fake server** with the real one's reply shapes. The real image's argument names are saved in [a fixture](../../tests/fixtures/github_mcp_tools.json), and a test fails if Kulp sends one that is not there. To move to a newer image, list its tools again and update both.
+
+Checked against the real image with a made-up token: it starts, offers these five tools, and GitHub's refusal comes back as an error. **No call has yet succeeded against GitHub.**
+
 ## On real bugs
 
 Two bugs with a known culprit (`click` issue 1980 and `pyparsing` issue 695), each with the weak free model (`liquid/lfm-3-1.7b`) and the strong one (`nvidia/nemotron-3.5-super-vl`).
@@ -206,6 +227,7 @@ These came out of the real runs. The first three would have broken any use of Ku
 8. Why does `approve` not write the review itself before calling `interrupt()`?
 9. Why does `create_app` take a `resume` function instead of calling the graph?
 10. Why is Save edits the first button?
+11. Why is the server limited to five tools when the token already limits what can be done?
 
 <details><summary>Answers</summary>
 
@@ -214,5 +236,6 @@ These came out of the real runs. The first three would have broken any use of Ku
 8. Resuming runs the step that was interrupted again, so the write would happen twice.
 9. Calling the graph would make the page import LangGraph and everything behind it.
 10. Enter presses the first button, and an accidental Enter must not approve.
+11. The token's permissions still allow closing issues or overwriting files. The tool list removes the ways to ask.
 
 </details>
