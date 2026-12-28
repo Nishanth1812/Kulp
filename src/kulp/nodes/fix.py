@@ -1,6 +1,8 @@
 """Fourth step: explain the culprit, and offer a fix only if it has been run."""
 
+import ast
 import logging
+import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
@@ -113,6 +115,19 @@ def _verify(state: RunState, deps: Deps, fix: Fix, before: RunResult, cap_date: 
     return run, ""
 
 
+def _meant(functions: list[tuple[str, str, str]], path: str, name: str, code: str) -> tuple[str, str]:
+    """Which function the reply rewrites. A model often writes the one it blames, not the one it was asked about."""
+    try:
+        body = ast.parse(textwrap.dedent(code)).body
+    except (SyntaxError, ValueError):
+        return path, name  # replace_definition says what is wrong with it
+    written = [node.name for node in body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    if len(written) != 1 or written[0] == name.split(".")[-1]:
+        return path, name
+    others = [(where, other) for where, other, _ in functions if other.split(".")[-1] == written[0]]
+    return others[0] if len(others) == 1 else (path, name)
+
+
 def _log_rejection(why: str) -> None:
     log.info("    rejected: %s", " ".join(why.split())[:200])
 
@@ -165,8 +180,11 @@ def _find_fix(state: RunState, deps: Deps, places: Places) -> tuple[Fix | None, 
                 problems[path, name] = "the reply had no Python code block"
                 _log_rejection(problems[path, name])
                 continue
+            where, meant = _meant(functions, path, name, code)
+            if meant != name:
+                log.info("    the reply rewrote %s instead", meant)
             try:
-                fix = replace_definition(state.repo_dir, path, name, code)
+                fix = replace_definition(state.repo_dir, where, meant, code)
             except ValueError as error:
                 problems[path, name] = str(error)
                 _log_rejection(problems[path, name])

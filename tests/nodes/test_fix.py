@@ -113,6 +113,28 @@ def test_the_function_the_commit_added_most_to_is_tried_first(state, tmp_path):
     assert out["explanation"].endswith("Changed: `calc.py:5` (add), `calc.py:1` (small)")
 
 
+def test_a_reply_for_another_changed_function_is_put_there(state, tmp_path):
+    # A model often rewrites the function it thinks is at fault instead of the one it was asked about.
+    good = "def small(a):\n    return a\n\n\ndef add(a, b):\n    return a + b\n"
+    bad = "def small(a):\n    x = a\n    y = x\n    return y\n\n\ndef add(a, b):\n    return a - b\n"
+    repo, shas = make_repo(tmp_path / "two", [{"calc.py": good}, {"calc.py": bad}])
+    state.repo_dir, state.head_sha, state.culprit.sha = str(repo), shas[1], shas[1]
+    used = deps([WHY, FIXED], attempts=1)
+    out = explain_fix(state, used)
+    assert '<function file="calc.py">\ndef small' in used.llm.prompts[1]
+    assert out["fix"].source == "model" and text(out["fix"]) == bad.replace("a - b", "b + a")
+
+
+def test_a_reply_that_could_belong_to_two_functions_is_refused(state, tmp_path):
+    source = "class A:\n    def f(self):\n        return {0}\n\n\nclass B:\n    def f(self):\n        return {0}\n\n\n"
+    source += "def add(a, b):\n    x = a{1}\n    y = b\n    return x {2} y\n"  # changed most, so asked first
+    repo, shas = make_repo(tmp_path / "two", [{"calc.py": source.format(1, "", "+")}, {"calc.py": source.format(2, " + 0", "-")}])
+    state.repo_dir, state.head_sha, state.culprit.sha = str(repo), shas[1], shas[1]
+    used = deps([WHY, "```python\ndef f(self):\n    return 1\n```"], attempts=1)
+    explain_fix(state, used)
+    assert "def add" in used.llm.prompts[1] and len(used.sandbox.sources) == 2  # HEAD and the undo: the reply was never run
+
+
 def test_the_explanation_is_told_which_way_round_the_commit_goes(state):
     used = deps([WHY, FIXED])
     explain_fix(state, used)
