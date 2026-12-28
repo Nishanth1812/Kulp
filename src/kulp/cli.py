@@ -2,16 +2,18 @@
 
 import argparse
 import logging
+import os
 import re
 import sys
 
 from kulp.config import Settings
 from kulp.deps import Deps
-from kulp.graph import run
+from kulp.graph import open_checkpointer, run
 from kulp.models import RunState
 from kulp.sandbox.client import Sandbox, server_process
 from kulp.services.github import fetch_issue, parse_issue_url
 from kulp.services.llm import make_llm
+from kulp.services.store import Store
 
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # all but newline and tab
 
@@ -42,6 +44,22 @@ def _report(state: RunState) -> int:
     return 1
 
 
+def _db_setup() -> int:
+    url = os.environ.get("DATABASE_URL")
+    try:
+        if not url:
+            raise ValueError("DATABASE_URL is not set")
+        Store(url).create_schema()  # first, because a bad address fails quickly and clearly here
+        with open_checkpointer(url) as saver:
+            saver.setup()
+    except Exception as error:
+        message = f"Error: {type(error).__name__}: {error}"
+        _show(message.replace(url, "DATABASE_URL") if url else message, file=sys.stderr)  # it holds a password
+        return 1
+    _show("The database is ready.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Exit code: 0 culprit found, 2 not reproduced or not sure, 1 error."""
     for stream in (sys.stdout, sys.stderr):  # a redirected Windows console cannot print every character
@@ -52,10 +70,13 @@ def main(argv: list[str] | None = None) -> int:
     command = commands.add_parser("run", help="reproduce one issue and find what broke it")
     command.add_argument("issue_url")
     command.add_argument("--ref", help="commit to treat as HEAD")
+    commands.add_parser("db-setup", help="create the tables in the database at DATABASE_URL")
     try:
         args = parser.parse_args(argv)
     except SystemExit as stop:  # argparse exits with 2, which here means "no answer"
         return 1 if stop.code else 0
+    if args.command == "db-setup":
+        return _db_setup()
 
     try:
         parse_issue_url(args.issue_url)  # a bad address should fail before anything starts

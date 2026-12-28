@@ -1,9 +1,10 @@
 """Stand-ins shared by the tests."""
 
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
-from kulp.models import BugReport, InstallResult, RunResult, Workspace
+from kulp.models import BugReport, Decision, InstallResult, RunResult, Workspace
 
 
 class FakeLLM:
@@ -74,3 +75,45 @@ class FakeSandbox:
         self.codes.append(code)
         self.paths.append((workspace_id, path))
         return self.runs.pop(0) if len(self.runs) > 1 else self.runs[0]
+
+
+class MemoryStore:
+    """The run table, in memory, with the same rules as the real one."""
+
+    def __init__(self):
+        self.rows: dict[str, dict] = {}
+
+    def create_schema(self) -> None:
+        pass
+
+    def publish(self, run_id: str, payload: dict) -> None:
+        row = {"id": run_id, "status": "awaiting_approval", "payload": deepcopy(payload), "decision": None, "url": ""}
+        self.rows.setdefault(run_id, row)
+
+    def get(self, run_id: str) -> dict | None:
+        return deepcopy(self.rows.get(run_id))
+
+    def _waiting(self, run_id: str) -> dict | None:
+        row = self.rows.get(run_id)
+        return row if row and row["status"] == "awaiting_approval" else None
+
+    def save_comment(self, run_id: str, comment: str) -> bool:
+        if not (row := self._waiting(run_id)):
+            return False
+        row["payload"]["comment"] = comment
+        return True
+
+    def decide(self, run_id: str, decision: Decision) -> bool:
+        if not (row := self._waiting(run_id)):
+            return False
+        row["status"] = "approved" if decision.action == "approve" else "rejected"
+        row["decision"] = decision.model_dump()
+        return True
+
+    def reopen(self, run_id: str) -> None:
+        if (row := self.rows.get(run_id)) and row["status"] != "posted":
+            row.update(status="awaiting_approval", decision=None)
+
+    def mark(self, run_id: str, status: str, url: str = "") -> None:
+        if row := self.rows.get(run_id):
+            row.update(status=status, url=url)

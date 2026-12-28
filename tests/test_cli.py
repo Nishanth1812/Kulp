@@ -133,3 +133,47 @@ def test_progress_goes_to_stderr_and_leaves_stdout_for_the_answer(monkeypatch, c
     cli.main(["run", URL])
     out, err = capsys.readouterr()
     assert err.count("working on it") == 2 and "working" not in out  # one line a run, not one a handler
+
+
+def database(monkeypatch, fails=None):
+    done = []
+
+    class Saver:
+        def setup(self):
+            done.append("checkpoints")
+
+    class Table:
+        def __init__(self, url):
+            self.url = url
+
+        def create_schema(self):
+            if fails:
+                raise RuntimeError(fails)
+            done.append(f"runs at {self.url}")
+
+    monkeypatch.setattr(cli, "Store", Table)
+    monkeypatch.setattr(cli, "open_checkpointer", lambda url: nullcontext(Saver()))
+    return done
+
+
+def test_db_setup_creates_both_sets_of_tables(monkeypatch, capsys):
+    done = database(monkeypatch)
+    monkeypatch.delenv("KULP_PROVIDER")  # no model settings are needed for this
+    monkeypatch.setenv("DATABASE_URL", "postgres://x")
+    assert cli.main(["db-setup"]) == 0
+    assert done == ["runs at postgres://x", "checkpoints"] and "ready" in capsys.readouterr().out
+
+
+def test_db_setup_without_an_address_says_so(monkeypatch, capsys):
+    done = database(monkeypatch)
+    assert cli.main(["db-setup"]) == 1
+    assert "DATABASE_URL is not set" in capsys.readouterr().err and done == []
+
+
+def test_db_setup_never_prints_the_address(monkeypatch, capsys):
+    url = "postgres://user:secret@host/db"
+    database(monkeypatch, fails=f'missing "=" after "{url}"')
+    monkeypatch.setenv("DATABASE_URL", url)
+    assert cli.main(["db-setup"]) == 1
+    err = capsys.readouterr().err
+    assert "secret" not in err and "DATABASE_URL" in err

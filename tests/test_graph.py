@@ -1,13 +1,15 @@
 from unittest.mock import Mock
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
 
 from kulp import graph
 from kulp.config import Settings
 from kulp.deps import Deps
-from kulp.models import InstallResult, RunResult, Workspace
+from kulp.models import Culprit, Fix, InstallResult, ReproTest, RunResult, RunState, Workspace
 from kulp.sandbox.client import SandboxError
-from tests.fixtures.fakes import FakeLLM, FakeSandbox, git, make_repo, write_files
+from tests.fixtures.fakes import FakeLLM, FakeSandbox, bug_report, git, make_repo, write_files
 
 URL = "https://github.com/o/r/issues/7"
 MATCH = RunResult(outcome="failed", exception_type="ValueError", message="ValueError: invalid date string")
@@ -263,3 +265,68 @@ def test_not_sure_says_when_old_commits_could_not_be_checked_out(history, flushe
     state = graph.run(URL, deps)
     assert state.status == "not_sure"
     assert "2 of the commits tried could not be checked out: the server has gone" in state.reason
+
+
+def test_a_run_is_saved_under_its_own_id(tmp_path, flushed):
+    saver = InMemorySaver(serde=graph.SERDE)
+    deps = fake_deps(tmp_path, runs=[RunResult(outcome="passed")])
+    state = graph.run(URL, deps, checkpointer=saver)
+    saved = saver.get_tuple({"configurable": {"thread_id": state.run_id}})
+    assert saved.checkpoint["channel_values"]["status"] == "not_reproduced"
+
+
+def test_state_survives_checkpoint_round_trip():
+    test, failed = ReproTest(path="t.py", code="def test_a(): ..."), RunResult(outcome="failed", failed_ids=["a"])
+    filled = {
+        "report": bug_report(snippets=["x"]),
+        "test": test,
+        "candidates": [test],
+        "head_run": failed,
+        "candidate_runs": [failed],
+        "culprit": Culprit(sha="a", subject="s", diff="+x"),
+        "suspect": Culprit(sha="b", subject="s", diff="-x"),
+        "fix": Fix(files={"a.py": "x"}, diff="+x", source="model"),
+        "test_after": RunResult(outcome="passed", passed=3),
+    }
+    builder = StateGraph(RunState)
+    builder.add_node("fill", lambda state: filled)
+    builder.add_edge(START, "fill")
+    builder.add_edge("fill", END)
+    app = builder.compile(checkpointer=InMemorySaver(serde=graph.SERDE))
+    config = {"configurable": {"thread_id": "r"}}
+    app.invoke(RunState(run_id="r", issue_url=URL), config)
+    saved = RunState(**app.get_state(config).values)
+    assert {name: getattr(saved, name) for name in filled} == filled
+
+
+def test_only_kulps_own_types_are_read_back_as_objects():
+    data = graph.SERDE.dumps_typed(Settings(provider="groq", model="m", llm_api_key="k"))
+    assert not isinstance(graph.SERDE.loads_typed(data), Settings)
+
+
+def test_checkpointer_pool_checks_connections(monkeypatch):
+    made = {}
+
+    class Pool:
+        check_connection = object()
+
+        def __init__(self, url, **options):
+            made.update(options, url=url)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            made["closed"] = True
+
+    monkeypatch.setattr(graph, "ConnectionPool", Pool)
+    monkeypatch.setattr(graph, "PostgresSaver", lambda pool, serde: (pool, serde))
+    with graph.open_checkpointer("postgres://x") as (pool, serde):
+        assert isinstance(pool, Pool) and serde is graph.SERDE and "closed" not in made
+    assert made["url"] == "postgres://x" and made["closed"] and made["check"] is Pool.check_connection
+    assert made["kwargs"]["autocommit"] is True and made["kwargs"]["prepare_threshold"] is None
+    connection = Mock()
+    set_dumps = Mock()
+    monkeypatch.setattr(graph, "set_json_dumps", set_dumps)
+    made["configure"](connection)
+    set_dumps.assert_called_once_with(graph.dumps, connection)

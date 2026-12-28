@@ -80,6 +80,14 @@ class Fix(BaseModel):
     source: Literal["model", "revert"]
 
 
+class Decision(BaseModel):
+    """What the maintainer chose on the review page."""
+
+    action: Literal["approve", "reject"]
+    comment: str  # the text to post, after any edits
+    open_pr: bool = False
+
+
 class RunState(BaseModel):
     """Everything known about one run. Each step reads it and fills in more."""
 

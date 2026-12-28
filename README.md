@@ -12,6 +12,12 @@ uv sync --extra agent
 
 Copy `.env.example` to `.env` and set `KULP_PROVIDER` (`groq`, `openrouter` or `gemini`), `KULP_MODEL` and that provider's API key. Do not commit `.env`.
 
+Set `DATABASE_URL` to a Postgres database and create the tables once. `run` does not use them yet.
+
+```
+uv run --env-file .env kulp db-setup
+```
+
 ## Run
 
 ```

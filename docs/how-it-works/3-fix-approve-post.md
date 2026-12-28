@@ -2,7 +2,7 @@
 
 **Goal:** a maintainer sees the evidence and approves before anything reaches GitHub.
 
-**Built:** task 1 of 7, explaining the culprit and writing a fix. It is not yet part of `kulp run`; task 3 connects it. Its tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
+**Built:** tasks 1 and 2 of 7: writing a fix, and [somewhere to keep a run](#saving-a-run) while it waits. Neither is part of `kulp run` yet; task 3 connects them. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
 
 ## Explain and fix
 
@@ -74,6 +74,30 @@ The sandbox then checks the commit out like any other.
 
 A fix that satisfies the tests can still be wrong: a model may write code that only handles the example in the new test. The project's tests catch some of that. The rest is why a person reads the diff before anything is posted.
 
+## Saving a run
+
+A maintainer may approve hours after the run ends, perhaps after a restart, so the run is kept in Postgres. `kulp db-setup` creates the tables at `DATABASE_URL` and can be run again safely.
+
+Two things are saved, for two readers:
+
+| Saved | By | Holds | Read by |
+|---|---|---|---|
+| checkpoint | `open_checkpointer` in [graph.py](../../src/kulp/graph.py) | the whole run state, after every step | the agent, to carry on where it stopped |
+| `kulp_runs` row | `Store` in [services/store.py](../../src/kulp/services/store.py) | what a person needs to decide, and the decision | the review page |
+
+Both use the run's id (LangGraph calls it `thread_id`). The page never reads checkpoints, so it can run without LangGraph or any model library; a test holds `store.py` to that.
+
+**The database is the guard, not the code.** Each change is one statement with its condition inside it: a decision is taken only `WHERE ... status = 'awaiting_approval'`, so two clicks cannot both win. Saving a run again does not overwrite the row, and a posted run can never be reopened.
+
+Details that matter on a free host:
+
+- A pooler usually sits in front of the database, so no prepared statements are used.
+- A run is long enough for an idle connection to be dropped, so the checkpointer tests each connection before using it.
+- Postgres refuses a NUL character or half a surrogate pair, and test output can hold both, so they are cleaned on the way in.
+- A saved run is read back only into Kulp's own types. Anything else in the database stays plain data.
+
+**Not yet tried on a real database.** The tests use a stand-in connection, so the SQL itself is first run in the checks at the end of this phase.
+
 ## On real bugs
 
 Two bugs with a known culprit (`click` issue 1980 and `pyparsing` issue 695), each with the weak free model (`liquid/lfm-3-1.7b`) and the strong one (`nvidia/nemotron-3.5-super-vl`).
@@ -117,5 +141,15 @@ These came out of the real runs. The first three would have broken any use of Ku
 3. A rewrite can fix the bug and keep what the commit added. Undoing throws the whole change away.
 4. Only the source files the commit changed. The new module stays; the checks decide whether that is enough.
 5. Models often get line numbers wrong. The ones shown come from git.
+
+</details>
+
+6. Why does the guard sit in the `UPDATE` statement and not in an `if` before it?
+7. Why is there a `kulp_runs` table when the checkpoint already holds everything?
+
+<details><summary>Answers</summary>
+
+6. Between the `if` and the write, a second click could pass the same `if`.
+7. The review page must be small: reading checkpoints would pull in LangGraph and depend on its storage format.
 
 </details>

@@ -1,0 +1,100 @@
+"""The table of runs waiting for, or past, a maintainer's decision. It is all the web page reads and writes."""
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from kulp.models import Decision
+
+# No prepared statements: free hosts put a connection pooler in front, which cannot keep them.
+CONNECTION = {"autocommit": True, "prepare_threshold": None, "row_factory": dict_row, "connect_timeout": 10}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS kulp_runs (
+    id text PRIMARY KEY,
+    status text NOT NULL,
+    payload jsonb NOT NULL,
+    decision jsonb,
+    url text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+)
+"""
+
+
+def _storable(value: Any) -> Any:
+    """Postgres takes neither a NUL nor half a surrogate pair, and test output can hold both."""
+    if isinstance(value, str):
+        return value.replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_storable(key): _storable(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_storable(item) for item in value]
+    return value
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(_storable(value))
+
+
+def _json(value: Any) -> Jsonb:
+    return Jsonb(value, dumps=dumps)
+
+
+class Store:
+    """One connection per call: the web page is short lived, and a run is hours between calls."""
+
+    def __init__(self, database_url: str):
+        self._database_url = database_url
+
+    @contextmanager
+    def _execute(self, sql: str, params: tuple = ()) -> Iterator[psycopg.Cursor]:
+        with psycopg.connect(self._database_url, **CONNECTION) as connection:
+            yield connection.execute(sql, params)
+
+    def _change(self, sql: str, params: tuple = ()) -> bool:
+        """Whether a row was changed."""
+        with self._execute(sql, params) as cursor:
+            return cursor.rowcount == 1
+
+    def create_schema(self) -> None:
+        self._change(SCHEMA)
+
+    def publish(self, run_id: str, payload: dict) -> None:
+        self._change(
+            "INSERT INTO kulp_runs (id, status, payload) VALUES (%s, 'awaiting_approval', %s) "
+            "ON CONFLICT (id) DO NOTHING",  # a step run twice must not undo what the maintainer edited
+            (run_id, _json(payload)),
+        )
+
+    def get(self, run_id: str) -> dict | None:
+        with self._execute("SELECT id, status, payload, decision, url FROM kulp_runs WHERE id = %s", (run_id,)) as found:
+            return found.fetchone()
+
+    def save_comment(self, run_id: str, comment: str) -> bool:
+        return self._change(
+            "UPDATE kulp_runs SET payload = jsonb_set(payload, '{comment}', %s) "
+            "WHERE id = %s AND status = 'awaiting_approval'",
+            (_json(comment), run_id),
+        )
+
+    def decide(self, run_id: str, decision: Decision) -> bool:
+        """False if it was already decided. One statement, so two clicks cannot both win."""
+        status = "approved" if decision.action == "approve" else "rejected"
+        return self._change(
+            "UPDATE kulp_runs SET status = %s, decision = %s WHERE id = %s AND status = 'awaiting_approval'",
+            (status, _json(decision.model_dump()), run_id),
+        )
+
+    def reopen(self, run_id: str) -> None:
+        self._change(
+            "UPDATE kulp_runs SET status = 'awaiting_approval', decision = NULL WHERE id = %s AND status <> 'posted'",
+            (run_id,),
+        )
+
+    def mark(self, run_id: str, status: str, url: str = "") -> None:
+        self._change("UPDATE kulp_runs SET status = %s, url = %s WHERE id = %s", (status, url, run_id))
