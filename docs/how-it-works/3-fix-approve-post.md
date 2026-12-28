@@ -2,7 +2,7 @@
 
 **Goal:** a maintainer sees the evidence and approves before anything reaches GitHub.
 
-**Built:** task 1 of 7, explaining the culprit and writing a fix. It is not yet part of `kulp run`; task 3 connects it. It has passed its tests, which use a stand-in for Docker and the model, but **has not yet run on a real project**.
+**Built:** task 1 of 7, explaining the culprit and writing a fix. It is not yet part of `kulp run`; task 3 connects it. Its tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
 
 ## Explain and fix
 
@@ -56,7 +56,7 @@ Line numbers come from git and Python's parser. A model's explanation that cites
 
 ### Helping a weak model
 
-The model is asked for one function at a time, which it can see whole, starting with the one the culprit added the most lines to: there are only so many attempts, and in `pyparsing` the function the real fix changes was ninth in file order, so it was never tried. A function too long to show in full is skipped: a model cannot write out what it was not given. Code repairs the usual slips:
+The model is asked for one function at a time, which it can see whole, starting with the one the culprit added the most lines to: there are only so many attempts, and in `pyparsing` the function the real fix changes was ninth in file order, so it was never tried. A function too long to show in full is skipped: a model cannot write out what it was not given. A reply that rewrites a different function the culprit changed is put in that function's place and run like any other; if two functions there have that name, it is refused. Code repairs the usual slips:
 
 - imports added above the function are dropped (if one was needed, the test fails)
 - wrong indentation is redone
@@ -73,6 +73,34 @@ The sandbox then checks the commit out like any other.
 ### What passing does not prove
 
 A fix that satisfies the tests can still be wrong: a model may write code that only handles the example in the new test. The project's tests catch some of that. The rest is why a person reads the diff before anything is posted.
+
+## On real bugs
+
+Two bugs with a known culprit (`click` issue 1980 and `pyparsing` issue 695), each with the weak free model (`liquid/lfm-3-1.7b`) and the strong one (`nvidia/nemotron-3.5-super-vl`).
+
+| Bug | Model | Fix | Explanation | Time |
+|---|---|---|---|---|
+| `click` 1980 | weak | none passed | plausible | 16 min |
+| `click` 1980 | strong | none passed | read backwards: described the culprit as if it were the fix | 68 min |
+| `pyparsing` 695 | weak | none passed | wrong: blamed a repeat counter | 25 min |
+| `pyparsing` 695 | strong | none passed | right | 70 min |
+
+- **Every rejection had a real reason.** No broken fix got through, which is the part code is responsible for.
+- **No fix was found, so this shows nothing yet about weak against strong.**
+- **Both bugs are hard here.** The real `pyparsing` fix is about 50 lines that add a method and rewrite another, more than one rewritten function. Undoing the culprit is not possible for either: later code depends on it.
+- **The explanation is the model's opinion.** Only its file and line numbers come from code. A maintainer should read it as a lead, not a finding.
+- **The `click` runs came before two changes:** trying the function with the most added lines first, and telling the explanation question which way round the commit goes. They have not been repeated.
+
+## Problems we hit
+
+These came out of the real runs. The first three would have broken any use of Kulp on Linux.
+
+- **Nothing installed on Linux**, and containers outlived a Kulp that was killed. See [Phase 1](1-reproduce.md#problems-we-hit).
+- **The suite never finished** with the culprit undone: pytest hung writing up a `RecursionError`. I first took it for a hanging test and built the per-test limit; the limit is still useful, but it was not the cause.
+- **One model question lasted over 20 minutes**, because the provider kept the connection open. Every reply now has a time limit.
+- **The weak model sent back nothing**, having spent its reply limit thinking. A cut-off reply is asked for again with less reasoning.
+- **The function the real fix touches was never tried**, being ninth in file order with eight attempts.
+- **Good replies were thrown away.** Asked to rewrite `_InfixNotation.__init__`, the strong model rewrote `nested_expr`, the function it blamed. That reply is now tried where it belongs. The runs above came before this change.
 
 ## Test yourself
 
