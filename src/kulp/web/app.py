@@ -8,9 +8,8 @@ from functools import wraps
 
 from flask import Flask, abort, redirect, render_template, request, session, url_for
 
-from kulp.models import Decision
+from kulp.models import COMMENT_LIMIT, Decision
 
-COMMENT_LIMIT = 65_536  # the longest comment GitHub takes
 HEADERS = {
     # No scripts, nothing from elsewhere, and nobody may put the Approve button inside their own page.
     "Content-Security-Policy": (
@@ -42,6 +41,8 @@ def create_app(store, resume: Callable[[str], None], password: str, secret_key: 
         MAX_CONTENT_LENGTH=1_000_000,
         MAX_FORM_MEMORY_SIZE=1_000_000,
     )
+
+    app.jinja_env.globals["comment_limit"] = COMMENT_LIMIT
 
     @app.after_request
     def harden(response):

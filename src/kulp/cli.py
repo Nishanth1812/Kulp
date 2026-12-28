@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from contextlib import nullcontext
+from functools import partial
 from threading import Thread
 
 from kulp.config import Settings
@@ -13,7 +14,8 @@ from kulp.deps import Deps
 from kulp.graph import open_checkpointer, resume, run
 from kulp.models import RunState
 from kulp.sandbox.client import Sandbox, server_process
-from kulp.services.github import fetch_issue, parse_issue_url
+from kulp.services import github_mcp
+from kulp.services.github import changed_files, default_branch, fetch_issue, parse_issue_url
 from kulp.services.llm import make_llm
 from kulp.services.store import Store
 from kulp.web.app import create_app
@@ -83,8 +85,16 @@ def _db_setup() -> int:
 
 
 def _carry_on(url: str, run_id: str) -> RunState:
-    with open_checkpointer(url) as saver:  # no model and no Docker: what is left needs neither
-        return resume(run_id, Deps(None, None, None, None, store=Store(url)), saver)
+    token = os.environ.get("GITHUB_TOKEN", "")
+    deps = Deps(
+        None, None, None, None,  # no model and no checkout: all that is left is posting
+        store=Store(url),
+        github=lambda: github_mcp.GitHub(github_mcp.server_process(token)),  # in Docker, started only to post
+        default_branch=partial(default_branch, token=token),
+        changed_files=partial(changed_files, token=token),
+    )  # fmt: skip
+    with open_checkpointer(url) as saver:
+        return resume(run_id, deps, saver)
 
 
 def _resume(run_id: str) -> int:
@@ -108,6 +118,7 @@ def _resume_behind_the_page(url: str, run_id: str) -> None:
 def _serve() -> int:
     url = _required("DATABASE_URL")
     password, key = _required("KULP_WEB_PASSWORD"), _required("KULP_SECRET_KEY")
+    _required("GITHUB_TOKEN")  # better to refuse now than after the maintainer has clicked Approve
 
     def resume_later(run_id: str) -> None:
         Thread(target=_resume_behind_the_page, args=(url, run_id)).start()  # not a daemon: a post may finish

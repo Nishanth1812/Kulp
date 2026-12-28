@@ -1,6 +1,6 @@
 # Kulp
 
-Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, or says it is not sure, and proposes a fix that it has run. Posting it after your approval is not built yet.
+Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, or says it is not sure, and proposes a fix that it has run. After you approve, it posts a comment and can open a draft pull request. Posting has not yet been tried against GitHub.
 
 ## Setup
 
@@ -32,13 +32,13 @@ Add `--ref SHA` to reproduce against an older commit, for example one from befor
 | 2 | No answer: could not reproduce, or reproduced but not sure of the commit. The test is printed, and a suspect if one could not be confirmed |
 | 1 | Something went wrong; the message says what |
 
-To decide about a saved run, set `KULP_WEB_PASSWORD` and `KULP_SECRET_KEY` (see `.env.example`) and start the review page, then open the address `run` printed:
+To decide about a saved run, set `KULP_WEB_PASSWORD`, `KULP_SECRET_KEY` and `GITHUB_TOKEN` (see `.env.example`) and start the review page, then open the address `run` printed:
 
 ```
 uv run --env-file .env kulp serve
 ```
 
-Approving carries the run on by itself; `kulp resume <run-id>` does the same by hand. Posting to GitHub is not built yet.
+Approving posts to GitHub by itself; `kulp resume <run-id>` does the same by hand. Nothing is posted without your approval.
 
 A run can take a long time: finding the commit installs and tests many old commits, and each takes a minute or two on a laptop. Progress is printed as it goes, to stderr, so stdout holds only the answer. Every checkout and its image are removed by the time the run ends; the environments of installed packages (`kulp-env` images) are kept for next time.
 

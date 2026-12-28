@@ -1,6 +1,7 @@
 """Stand-ins shared by the tests."""
 
 import subprocess
+import threading
 from copy import deepcopy
 from pathlib import Path
 
@@ -82,6 +83,10 @@ class MemoryStore:
 
     def __init__(self):
         self.rows: dict[str, dict] = {}
+        self._posting = threading.Lock()
+
+    def only_one(self, run_id: str):
+        return self._posting
 
     def create_schema(self) -> None:
         pass

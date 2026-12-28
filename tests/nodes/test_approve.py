@@ -7,6 +7,7 @@ from kulp import graph
 from kulp.deps import Deps
 from kulp.models import Culprit, Decision, Fix, ReproTest, RunResult
 from tests.fixtures.fakes import MemoryStore, bug_report
+from tests.nodes.test_post import FakeGitHub
 
 URL = "https://github.com/o/r/issues/7"
 CULPRIT = Culprit(sha="0123456789abcdef", subject="Rename separate()", diff="+x")
@@ -157,12 +158,13 @@ def test_without_a_database_the_run_ends_without_asking(monkeypatch, found):
     assert steps.posted == []
 
 
-def test_approving_posts_nothing_until_posting_is_built(monkeypatch, caplog):
+def test_approving_posts_the_comment(monkeypatch):
     real_post = graph.post
-    steps, deps, saver, state = paused(monkeypatch)
+    _, deps, saver, state = paused(monkeypatch)
     monkeypatch.setattr(graph, "post", real_post)
+    deps.github = github = FakeGitHub()
     deps.store.decide(state.run_id, APPROVE)
-    caplog.set_level("INFO", logger="kulp")
     done = graph.resume(state.run_id, deps, saver)
-    assert done.posted_url == "" and "nothing was posted" in caplog.text
-    assert deps.store.get(state.run_id)["status"] == "approved"
+    assert github.sent == [f"looks right\n\n<!-- kulp-run:{state.run_id} -->"]
+    row = deps.store.get(state.run_id)
+    assert done.status == row["status"] == "posted" and done.posted_url == row["url"] != ""

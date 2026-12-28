@@ -61,6 +61,13 @@ class Store:
         with self._execute(sql, params) as cursor:
             return cursor.rowcount == 1
 
+    @contextmanager
+    def only_one(self, run_id: str) -> Iterator[None]:
+        """One holder at a time for a run, across processes. The database lets go if the process dies."""
+        with psycopg.connect(self._database_url, **CONNECTION) as connection, connection.transaction():
+            connection.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (run_id,))
+            yield
+
     def create_schema(self) -> None:
         self._change(SCHEMA)
 

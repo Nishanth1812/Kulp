@@ -7,7 +7,7 @@ import urllib.response
 
 import pytest
 
-from kulp.services.github import fetch_issue, parse_issue_url
+from kulp.services.github import changed_files, default_branch, fetch_issue, parse_issue_url
 
 
 @pytest.mark.parametrize(
@@ -185,3 +185,39 @@ def test_network_failure_names_the_request(github, error):
     github.answer = answer
     with pytest.raises(RuntimeError, match="GitHub request /repos/a/b/issues/7 failed"):
         fetch_issue("a", "b", 7)
+
+
+def answers(value, asked=None):
+    def get(path, token):
+        if asked is not None:
+            asked.append((path, token))
+        return value
+
+    return get
+
+
+@pytest.mark.parametrize("status", ["ahead", "identical"])
+def test_changed_files_names_both_sides_of_a_rename(status):
+    files = [{"filename": "a.py"}, {"filename": "new.py", "previous_filename": "old.py"}]
+    asked = []
+    found = changed_files("o/r", "abc", "release/1#2", "tok", get=answers({"status": status, "files": files}, asked))
+    assert found == ["a.py", "new.py", "old.py"]
+    assert asked == [("/repos/o/r/compare/abc...release/1%232", "tok")]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"status": "diverged", "files": []},  # history was rewritten
+        {"status": "behind", "files": []},
+        {"status": "ahead", "files": [{"filename": f"{n}.py"} for n in range(300)]},  # GitHub lists no more
+    ],
+)
+def test_changed_files_says_when_it_cannot_tell(reply):
+    assert changed_files("o/r", "abc", "main", get=answers(reply)) is None
+
+
+def test_default_branch_is_read_from_the_repository():
+    asked = []
+    assert default_branch("o/r", "tok", get=answers({"default_branch": "trunk"}, asked)) == "trunk"
+    assert asked == [("/repos/o/r", "tok")]

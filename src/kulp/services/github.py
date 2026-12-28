@@ -5,6 +5,7 @@ import re
 import urllib.request
 from collections.abc import Callable
 from datetime import datetime
+from urllib.parse import quote
 
 API = "https://api.github.com"
 # The parts end up in an API path and a clone address, so only GitHub's own name characters pass.
@@ -77,3 +78,19 @@ def fetch_issue(
         "body": issue["body"] or "",
         "comments": [c["body"] or "" for c in comments],
     }
+
+
+def default_branch(repo: str, token: str | None = None, get: Callable = _get_json) -> str:
+    return get(f"/repos/{repo}", token)["default_branch"]
+
+
+def changed_files(
+    repo: str, base: str, head: str, token: str | None = None, get: Callable = _get_json
+) -> list[str] | None:
+    """The files changed from `base` to `head`, or None if GitHub cannot say."""
+    found = get(f"/repos/{repo}/compare/{base}...{quote(head)}", token)
+    files = found.get("files", [])
+    # Rewritten history compares from an older point, and no more than 300 files are listed.
+    if found["status"] not in ("ahead", "identical") or len(files) >= 300:
+        return None
+    return [name for file in files for name in (file["filename"], file.get("previous_filename")) if name]

@@ -6,18 +6,9 @@ from langgraph.types import interrupt
 
 from kulp.deps import Deps
 from kulp.models import Decision, RunState
+from kulp.nodes.post import render_comment
 
 log = logging.getLogger(__name__)
-
-
-def _draft_comment(state: RunState) -> str:
-    """What would be posted, for the maintainer to edit."""
-    if state.culprit:
-        found = f"Commit {state.culprit.sha[:12]} ({state.culprit.subject}) broke this."
-    else:
-        found = f"Could not say which commit broke this: {state.reason}"
-    fix = "A fix that passes a new test for this is ready for review." if state.fix else ""
-    return "\n\n".join(filter(None, [found, state.explanation, fix]))
 
 
 def publish_review(state: RunState, deps: Deps) -> dict:
@@ -43,7 +34,7 @@ def publish_review(state: RunState, deps: Deps) -> dict:
             "fix_diff": state.fix and state.fix.diff,
             "fix_source": state.fix and state.fix.source,
             "suite_note": state.suite_note,
-            "comment": _draft_comment(state),
+            "comment": render_comment(state),
         },
     )
     log.info("Run %s is waiting for approval", state.run_id)

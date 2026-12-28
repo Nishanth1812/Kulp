@@ -80,6 +80,10 @@ class Fix(BaseModel):
     source: Literal["model", "revert"]
 
 
+# Less than GitHub's 65,536, to leave room for what posting adds.
+COMMENT_LIMIT = 60_000
+
+
 class Decision(BaseModel):
     """What the maintainer chose on the review page."""
 

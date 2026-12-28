@@ -2,7 +2,7 @@
 
 **Goal:** a maintainer sees the evidence and approves before anything reaches GitHub.
 
-**Built:** tasks 1 to 5 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), [the pause for approval](#waiting-for-approval), [the review page](#the-review-page) and [the connection to GitHub](#talking-to-github). The posting step is not built. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
+**Built:** tasks 1 to 6 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), [the pause for approval](#waiting-for-approval), [the review page](#the-review-page), [the connection to GitHub](#talking-to-github) and [posting](#posting). What is left is task 7, trying it all on a real test repository. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
 
 ## Explain and fix
 
@@ -117,7 +117,7 @@ flowchart TD
 
 - `publish_review` writes the row: the test, the runs, the culprit, the explanation, the fix and a draft comment. It never overwrites a row.
 - `approve` calls LangGraph's `interrupt()`, which saves the state and stops the program. Nothing is left running.
-- `kulp resume <run-id>` loads the state and carries on. It needs the database only: no model and no Docker, so it can run on another machine.
+- `kulp resume <run-id>` loads the state and carries on. It needs the database, a GitHub token and Docker (to run GitHub's server), but no model and no checkout, so it can run on another machine.
 
 **The decision comes from the database, never from whoever calls `resume`.** Calling it for a run nobody approved is an error, so starting it cannot post anything.
 
@@ -125,7 +125,7 @@ flowchart TD
 
 **Stopping part way is safe.** If posting fails, the next `resume` runs only the posting, with the decision the database holds then. A run that has finished stays finished. Two `resume` calls at the very same moment are not guarded here; the posting step will have to check GitHub for its own comment first.
 
-`post` is a placeholder until task 6: an approved run ends as `approved` and nothing reaches GitHub.
+[Posting](#posting) is the only step after approval.
 
 ## The review page
 
@@ -175,6 +175,22 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 - **The tests use a fake server** with the real one's reply shapes. The real image's argument names are saved in [a fixture](../../tests/fixtures/github_mcp_tools.json), and a test fails if Kulp sends one that is not there. To move to a newer image, list its tools again and update both.
 
 Checked against the real image with a made-up token: it starts, offers these five tools, and GitHub's refusal comes back as an error. **No call has yet succeeded against GitHub.**
+
+## Posting
+
+[nodes/post.py](../../src/kulp/nodes/post.py) is the only code that writes to GitHub, and it does nothing without an approval. It posts the comment **as approved**. If a draft pull request was asked for, it goes on a branch `kulp/issue-<number>-<run id>` holding the fix and the new test.
+
+**Exactly once.** Posting can fail half way and be tried again, or two `resume` calls can overlap. Three things stop a double post:
+
+1. The comment ends with `<!-- kulp-run:<id> -->`, invisible on GitHub. If a comment with it is there, nothing more is posted.
+2. Checking and posting happen under a database lock for that run, so two callers take turns. The lock lasts as long as one transaction, which works behind a connection pooler, and goes if the process dies.
+3. A branch or pull request left by an earlier try is accepted as it is.
+
+**The repository may have moved on.** The fix is whole files, so pushing them over newer ones would undo other people's work. Before opening a pull request, `post` asks GitHub which files changed since the commit Kulp worked on. If one of them is a file it would push, or GitHub cannot say (history rewritten, more than 300 files), there is no pull request and the diff goes in the comment instead.
+
+**Text that cannot bite.** The draft is built from the issue, the commit and the model, all untrusted. `safe_markdown` wraps `@names` in backticks so nobody is notified, turns stray backticks into quotes and escapes HTML, so none of it can swallow the rest of the comment. Code goes in a fence longer than any run of backticks inside it. What you then type on the review page is posted as you typed it, mentions included.
+
+## On real bugs
 
 ## On real bugs
 
@@ -228,6 +244,8 @@ These came out of the real runs. The first three would have broken any use of Ku
 9. Why does `create_app` take a `resume` function instead of calling the graph?
 10. Why is Save edits the first button?
 11. Why is the server limited to five tools when the token already limits what can be done?
+12. Checking for the marker comment before posting is not enough on its own. Why?
+13. Why is a pull request skipped when an unrelated-looking commit touched `pkg/a.py`?
 
 <details><summary>Answers</summary>
 
@@ -237,5 +255,7 @@ These came out of the real runs. The first three would have broken any use of Ku
 9. Calling the graph would make the page import LangGraph and everything behind it.
 10. Enter presses the first button, and an accidental Enter must not approve.
 11. The token's permissions still allow closing issues or overwriting files. The tool list removes the ways to ask.
+12. Two callers can both look, both see no comment, and both post. The lock makes the second look after the first has posted.
+13. Kulp pushes the whole file as it was, plus its fix. That would silently remove the newer change.
 
 </details>

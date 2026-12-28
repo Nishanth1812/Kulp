@@ -36,6 +36,10 @@ class FakeConnection:
     def fetchone(self):
         return self.row
 
+    def transaction(self):
+        self.transactions = getattr(self, "transactions", 0) + 1
+        return self
+
 
 @pytest.fixture
 def db(monkeypatch):
@@ -139,3 +143,11 @@ def test_the_memory_store_keeps_the_same_rules():
     memory.reopen("r")
     assert (memory.get("r")["status"], memory.get("r")["url"]) == ("posted", "https://x/1")
     assert memory.get("missing") is None and not memory.decide("missing", APPROVE)
+
+
+def test_only_one_holds_a_database_lock_until_its_block_ends(db):
+    with Store("u").only_one("r"):
+        # a lock that ends with the transaction works behind a connection pooler too
+        assert db.sql == "SELECT pg_advisory_xact_lock(hashtext(%s))" and db.params == ("r",)
+        assert db.transactions == 1 and db.closed == 0
+    assert db.closed >= 1

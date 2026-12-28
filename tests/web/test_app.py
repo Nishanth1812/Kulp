@@ -141,6 +141,7 @@ def test_page_shows_test_culprit_results_and_fix(logged_in):
         "the project&#39;s tests pass with the fix",
         "written by a model",
         '<label for="comment">',
+        'maxlength="60000"',  # less than GitHub's limit, to leave room for what posting adds
         'value="approve"',
         'value="edit"',
         'value="reject"',
@@ -172,7 +173,7 @@ def test_post_without_csrf_token_is_400(logged_in, store, resumed):
     assert store.get("r")["status"] == "awaiting_approval" and resumed == []
 
 
-@pytest.mark.parametrize("action,comment", [("delete", "x"), ("", "x"), ("approve", "x" * 65_537)])
+@pytest.mark.parametrize("action,comment", [("delete", "x"), ("", "x"), ("approve", "x" * 60_001)])
 def test_a_request_that_makes_no_sense_is_400(logged_in, store, resumed, action, comment):
     assert decide(logged_in, action, comment).status_code == 400
     assert store.get("r")["status"] == "awaiting_approval" and resumed == []

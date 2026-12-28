@@ -20,7 +20,7 @@ class GitHubError(RuntimeError):
 def server_process(token: str) -> StdioServerParameters:
     """The official image, limited to TOOLS. Use a fine-grained token for the one repository."""
     if not token:
-        raise ValueError("a GitHub token is needed to post")
+        raise ValueError("posting needs a GitHub token: set GITHUB_TOKEN")
     env = {name: os.environ[name] for name in DOCKER_VARS if name in os.environ}
     env["GITHUB_PERSONAL_ACCESS_TOKEN"] = token  # named in the arguments, its value only in the environment
     arguments = ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "-e", f"GITHUB_TOOLS={','.join(TOOLS)}"]

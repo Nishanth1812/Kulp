@@ -237,6 +237,7 @@ def test_resume_needs_only_the_database(monkeypatch, capsys, status, url, said):
     assert said in capsys.readouterr().out
     run_id, deps, checkpointer = calls[0]
     assert run_id == "r" and deps.store is not None and deps.sandbox is None and checkpointer is not None
+    assert deps.github and deps.default_branch and deps.changed_files
 
 
 def test_resume_of_an_unapproved_run_exits_1(monkeypatch, capsys):
@@ -295,6 +296,7 @@ def served(monkeypatch, fails=None):
     monkeypatch.setenv("DATABASE_URL", "postgres://user:secret@host/db")
     monkeypatch.setenv("KULP_WEB_PASSWORD", "p" * 20)
     monkeypatch.setenv("KULP_SECRET_KEY", "k" * 64)
+    monkeypatch.setenv("GITHUB_TOKEN", "github_pat_x")
     return memory, seen
 
 
@@ -308,7 +310,7 @@ def test_serve_listens_on_this_machine_only(monkeypatch):
     assert seen["carried"] == ("r", memory, None, "saver")
 
 
-@pytest.mark.parametrize("missing", ["DATABASE_URL", "KULP_WEB_PASSWORD", "KULP_SECRET_KEY"])
+@pytest.mark.parametrize("missing", ["DATABASE_URL", "KULP_WEB_PASSWORD", "KULP_SECRET_KEY", "GITHUB_TOKEN"])
 def test_serve_will_not_start_half_set_up(monkeypatch, capsys, missing):
     _, seen = served(monkeypatch)
     monkeypatch.delenv(missing)
@@ -333,3 +335,19 @@ def test_the_review_link_uses_the_public_address(monkeypatch, capsys):
     answers(monkeypatch, status="awaiting_approval", head_sha="abc123", test=TEST)
     cli.main(["run", URL])
     assert capsys.readouterr().out.rstrip().endswith("Review it at https://kulp.example/runs/r")
+
+
+def test_posting_starts_githubs_server_with_the_token(monkeypatch):
+    calls = resumed(monkeypatch, RunState(run_id="r", issue_url=URL, status="posted"))
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    cli.main(["resume", "r"])
+    monkeypatch.setattr(cli.github_mcp, "server_process", lambda token: f"server with {token}")
+    monkeypatch.setattr(cli.github_mcp, "GitHub", lambda target: target)
+    assert calls[0][1].github() == "server with tok"
+
+
+def test_resume_without_a_token_fails_only_when_it_comes_to_posting(monkeypatch):
+    calls = resumed(monkeypatch, RunState(run_id="r", issue_url=URL, status="rejected"))
+    assert cli.main(["resume", "r"]) == 0  # a rejected run posts nothing
+    with pytest.raises(ValueError, match="GITHUB_TOKEN"):
+        calls[0][1].github()
