@@ -2,11 +2,12 @@ import io
 import logging
 import sys
 from contextlib import nullcontext
+from unittest.mock import Mock
 
 import pytest
 
 from kulp import cli
-from kulp.models import Culprit, ReproTest, RunState
+from kulp.models import Culprit, Fix, ReproTest, RunState
 from kulp.sandbox.client import SandboxError
 
 URL = "https://github.com/o/r/issues/7"
@@ -26,8 +27,8 @@ def ready(monkeypatch):
 def answers(monkeypatch, **fields):
     calls = []
 
-    def run(url, deps, ref=None):
-        calls.append((url, deps, ref))
+    def run(url, deps, ref=None, checkpointer=None):
+        calls.append((url, deps, ref, checkpointer))
         return RunState(run_id="r", issue_url=url, **fields)
 
     monkeypatch.setattr(cli, "run", run)
@@ -44,8 +45,9 @@ def test_a_culprit_is_printed_with_the_test_and_exits_0(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Culprit: 0123456789ab Rename separate() to bucket()\n" in out and "Commit: abc123" in out
     assert "tests/test_kulp_7.py" in out and "    boom()" in out
-    url, deps, ref = calls[0]
+    url, deps, ref, checkpointer = calls[0]
     assert (url, deps.sandbox, ref) == (URL, "sandbox", "0ddba11")
+    assert deps.store is None and checkpointer is None  # no DATABASE_URL
 
 
 def test_not_sure_says_why_still_prints_the_test_and_exits_2(monkeypatch, capsys):
@@ -124,7 +126,7 @@ def test_control_characters_from_an_issue_never_reach_the_terminal(monkeypatch, 
 
 
 def test_progress_goes_to_stderr_and_leaves_stdout_for_the_answer(monkeypatch, capsys):
-    def run(url, deps, ref=None):
+    def run(url, deps, ref=None, checkpointer=None):
         logging.getLogger("kulp.anything").info("working on it")
         return RunState(run_id="r", issue_url=url, status="not_reproduced", reason="test passed")
 
@@ -177,3 +179,79 @@ def test_db_setup_never_prints_the_address(monkeypatch, capsys):
     assert cli.main(["db-setup"]) == 1
     err = capsys.readouterr().err
     assert "secret" not in err and "DATABASE_URL" in err
+
+
+def test_a_run_with_a_database_is_saved_and_says_how_to_go_on(monkeypatch, capsys):
+    database(monkeypatch)
+    monkeypatch.setenv("DATABASE_URL", "postgres://x")
+    culprit = Culprit(sha="0123456789abcdef", subject="Rename", diff="+x")
+    fix = Fix(files={"a.py": "x"}, diff="+x = 1", source="revert")
+    calls = answers(
+        monkeypatch, status="awaiting_approval", culprit=culprit, head_sha="abc123", test=TEST,
+        explanation="It renamed it.", fix=fix, suite_note="the project's tests pass with the fix",
+    )  # fmt: skip
+    assert cli.main(["run", URL]) == 0
+    out = capsys.readouterr().out
+    assert "Culprit: 0123456789ab Rename\n" in out and "Why: It renamed it." in out
+    assert "Fix (the commit undone; the project's tests pass with the fix):" in out and "+x = 1" in out
+    assert out.rstrip().endswith("Waiting for your approval: run r")
+    _, deps, _, checkpointer = calls[0]
+    assert deps.store.url == "postgres://x" and checkpointer is not None
+
+
+def test_a_run_with_no_fix_says_why(monkeypatch, capsys):
+    note = "no fix passed; the last one tried: it breaks a"
+    answers(monkeypatch, status="not_sure", reason="flaky", head_sha="abc123", test=TEST, suite_note=note)
+    assert cli.main(["run", URL]) == 2
+    out = capsys.readouterr().out
+    assert note in out and "Fix (" not in out and "approval" not in out
+
+
+def resumed(monkeypatch, state=None, fails=None):
+    database(monkeypatch)
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:secret@host/db")
+    calls = []
+
+    def resume(run_id, deps, checkpointer):
+        calls.append((run_id, deps, checkpointer))
+        if fails:
+            raise ValueError(fails)
+        return state
+
+    monkeypatch.setattr(cli, "resume", resume)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "status,url,said",
+    [("approved", "", "Run r: approved"), ("posted", "https://x/1", "Run r: posted https://x/1")],
+)
+def test_resume_needs_only_the_database(monkeypatch, capsys, status, url, said):
+    calls = resumed(monkeypatch, RunState(run_id="r", issue_url=URL, status=status, posted_url=url))
+    monkeypatch.delenv("KULP_PROVIDER")
+    assert cli.main(["resume", "r"]) == 0
+    assert said in capsys.readouterr().out
+    run_id, deps, checkpointer = calls[0]
+    assert run_id == "r" and deps.store is not None and deps.sandbox is None and checkpointer is not None
+
+
+def test_resume_of_an_unapproved_run_exits_1(monkeypatch, capsys):
+    resumed(monkeypatch, fails="run r is not approved yet")
+    assert cli.main(["resume", "r"]) == 1
+    assert "not approved" in capsys.readouterr().err
+
+
+def test_resume_without_an_address_says_so(monkeypatch, capsys):
+    calls = resumed(monkeypatch)
+    monkeypatch.delenv("DATABASE_URL")
+    assert cli.main(["resume", "r"]) == 1
+    assert "DATABASE_URL is not set" in capsys.readouterr().err and calls == []
+
+
+@pytest.mark.parametrize("command", [["resume", "r"], ["run", URL]])
+def test_no_command_prints_the_database_address(monkeypatch, capsys, command):
+    url = "postgres://user:secret@host/db"
+    resumed(monkeypatch, fails=f"bad {url}")
+    monkeypatch.setattr(cli, "run", Mock(side_effect=RuntimeError(f"bad {url}")))
+    assert cli.main(command) == 1
+    assert "secret" not in capsys.readouterr().err

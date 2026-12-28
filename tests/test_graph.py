@@ -28,6 +28,19 @@ def flushed(monkeypatch):
     return client.flush
 
 
+@pytest.fixture(autouse=True)
+def fix_step(monkeypatch):
+    """The fix step has its own tests; here it only records that it was reached."""
+    reached = []
+
+    def explain_fix(state, deps):
+        reached.append(state.culprit.sha)
+        return {"explanation": "why"}
+
+    monkeypatch.setattr(graph, "explain_fix", explain_fix)
+    return reached
+
+
 def fake_deps(tmp_path, runs=(MATCH,), installs=True, fetch_issue=lambda *args: ISSUE):
     repo = write_files(tmp_path / "ws" / "w1", {"pkg/__init__.py": "def parse(text):\n    return 1\n"})
     reply = "```python\nfrom pkg import parse\ndef test_a():\n    assert parse('x') == 2\n```"
@@ -151,14 +164,14 @@ def history_deps(history, body=ISSUE["body"], **sandbox):
     )
 
 
-def test_full_path_finds_culprit(history, flushed):
+def test_full_path_finds_culprit(history, flushed, fix_step):
     repo, shas = history
     deps = history_deps(history)
     state = graph.run(URL, deps)
     assert (state.status, state.good_sha) == ("culprit_found", shas[1])
     assert (state.culprit.sha, state.culprit.subject) == (shas[2], "change 2")
     assert "+broken" in state.culprit.diff
-    assert deps.llm.calls == 1
+    assert deps.llm.calls == 1 and fix_step == [shas[2]] and state.explanation == "why"
 
 
 def test_not_reproduced_never_bisects(history, flushed):

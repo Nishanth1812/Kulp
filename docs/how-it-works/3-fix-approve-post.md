@@ -2,7 +2,7 @@
 
 **Goal:** a maintainer sees the evidence and approves before anything reaches GitHub.
 
-**Built:** tasks 1 and 2 of 7: writing a fix, and [somewhere to keep a run](#saving-a-run) while it waits. Neither is part of `kulp run` yet; task 3 connects them. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
+**Built:** tasks 1 to 3 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), and [the pause for approval](#waiting-for-approval). The review page and the posting are not built. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
 
 ## Explain and fix
 
@@ -98,6 +98,35 @@ Details that matter on a free host:
 
 **Not yet tried on a real database.** The tests use a stand-in connection, so the SQL itself is first run in the checks at the end of this phase.
 
+## Waiting for approval
+
+With `DATABASE_URL` set, `kulp run` ends by saving the run and waiting. Without it there is nobody to ask, so the run just prints its answer.
+
+```mermaid
+flowchart TD
+    A[reproduce] -->|reproduced| B[find culprit]
+    A -->|not reproduced| Z[end]
+    B -->|culprit found| C[explain_fix]
+    B -->|not sure| D[publish_review]
+    C --> D
+    D --> E[approve: stops here]
+    E -->|approved| F[post]
+    E -->|rejected| Z
+    F --> Z
+```
+
+- `publish_review` writes the row: the test, the runs, the culprit, the explanation, the fix and a draft comment. It never overwrites a row.
+- `approve` calls LangGraph's `interrupt()`, which saves the state and stops the program. Nothing is left running.
+- `kulp resume <run-id>` loads the state and carries on. It needs the database only: no model and no Docker, so it can run on another machine.
+
+**The decision comes from the database, never from whoever calls `resume`.** Calling it for a run nobody approved is an error, so starting it cannot post anything.
+
+**`interrupt()` runs its step again from the top on resume.** That is why writing the row is a separate step before it: nothing in `approve` may write anything.
+
+**Stopping part way is safe.** If posting fails, the next `resume` runs only the posting, with the decision the database holds then. A run that has finished stays finished. Two `resume` calls at the very same moment are not guarded here; the posting step will have to check GitHub for its own comment first.
+
+`post` is a placeholder until task 6: an approved run ends as `approved` and nothing reaches GitHub. Until the review page (task 4) exists, nothing can record a decision either.
+
 ## On real bugs
 
 Two bugs with a known culprit (`click` issue 1980 and `pyparsing` issue 695), each with the weak free model (`liquid/lfm-3-1.7b`) and the strong one (`nvidia/nemotron-3.5-super-vl`).
@@ -146,10 +175,12 @@ These came out of the real runs. The first three would have broken any use of Ku
 
 6. Why does the guard sit in the `UPDATE` statement and not in an `if` before it?
 7. Why is there a `kulp_runs` table when the checkpoint already holds everything?
+8. Why does `approve` not write the review itself before calling `interrupt()`?
 
 <details><summary>Answers</summary>
 
 6. Between the `if` and the write, a second click could pass the same `if`.
 7. The review page must be small: reading checkpoints would pull in LangGraph and depend on its storage format.
+8. Resuming runs the step that was interrupted again, so the write would happen twice.
 
 </details>

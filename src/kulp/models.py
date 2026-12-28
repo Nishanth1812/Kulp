@@ -112,3 +112,5 @@ class RunState(BaseModel):
     fix: Fix | None = None
     test_after: RunResult | None = None  # the test, with the fix in place
     suite_note: str = ""  # what the project's own tests said
+    decision: Decision | None = None  # the maintainer's answer
+    posted_url: str = ""

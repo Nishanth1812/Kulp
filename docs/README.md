@@ -2,14 +2,14 @@
 
 Kulp takes a GitHub issue, writes a test that fails for the reported reason, finds the commit that broke it, proposes a fix, and posts to GitHub only after a maintainer approves.
 
-**Built so far:** Phases 1 and 2. `kulp run <issue-url>` turns an issue into a failing test ([how](how-it-works/1-reproduce.md)) and looks for the commit that broke it ([how](how-it-works/2-find-culprit.md)). Phase 3 is under way: the step that [writes a fix](how-it-works/3-fix-approve-post.md) exists but is not yet part of that command.
+**Built so far:** Phases 1 and 2. `kulp run <issue-url>` turns an issue into a failing test ([how](how-it-works/1-reproduce.md)) and looks for the commit that broke it ([how](how-it-works/2-find-culprit.md)). Phase 3 is under way: the command now [writes a fix and waits for approval](how-it-works/3-fix-approve-post.md); the review page and the posting are not built.
 
 ## Read in this order
 
 1. [Architecture](architecture.md): the whole system on one page.
 2. [Phase 1: Reproduce the bug](how-it-works/1-reproduce.md): how each part works.
 3. [Phase 2: Find the culprit](how-it-works/2-find-culprit.md): how the breaking commit is found.
-4. [Phase 3: Fix, approve, post](how-it-works/3-fix-approve-post.md): how a fix is written and checked.
+4. [Phase 3: Fix, approve, post](how-it-works/3-fix-approve-post.md): how a fix is written and checked, and how a run waits.
 5. [Decisions](decisions.md): why it is built this way.
 6. [How we work](workflow.md): branches, commits, CI and tests.
 7. [Plans](superpowers/plans/2026-12-21-kulp-overview.md): the task-by-task build plans, including phases not built yet.

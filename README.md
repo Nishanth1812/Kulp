@@ -1,6 +1,6 @@
 # Kulp
 
-Turns a GitHub issue about a Python project into a failing test, then finds the commit that broke it, or says it is not sure. Proposing a fix and posting it after your approval are not built yet.
+Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, or says it is not sure, and proposes a fix that it has run. Posting it after your approval is not built yet.
 
 ## Setup
 
@@ -12,7 +12,7 @@ uv sync --extra agent
 
 Copy `.env.example` to `.env` and set `KULP_PROVIDER` (`groq`, `openrouter` or `gemini`), `KULP_MODEL` and that provider's API key. Do not commit `.env`.
 
-Set `DATABASE_URL` to a Postgres database and create the tables once. `run` does not use them yet.
+Optional: to keep runs for approval, set `DATABASE_URL` to a Postgres database and create the tables once. `run` then ends by saving the run and printing its id.
 
 ```
 uv run --env-file .env kulp db-setup
@@ -28,9 +28,11 @@ Add `--ref SHA` to reproduce against an older commit, for example one from befor
 
 | Exit code | Meaning |
 |---|---|
-| 0 | The commit that broke it was found; it and the failing test are printed |
+| 0 | The commit that broke it was found; it, the failing test, why, and a fix if one passed are printed |
 | 2 | No answer: could not reproduce, or reproduced but not sure of the commit. The test is printed, and a suspect if one could not be confirmed |
 | 1 | Something went wrong; the message says what |
+
+`kulp resume <run-id>` carries on a run once a decision about it is stored. The review page that stores one is not built yet.
 
 A run can take a long time: finding the commit installs and tests many old commits, and each takes a minute or two on a laptop. Progress is printed as it goes, to stderr, so stdout holds only the answer. Every checkout and its image are removed by the time the run ends; the environments of installed packages (`kulp-env` images) are kept for next time.
 

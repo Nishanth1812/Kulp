@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from kulp.config import Settings
 from kulp.sandbox.client import Sandbox
 from kulp.services.llm import LLM
+from kulp.services.store import Store
 
 
 @dataclass
@@ -14,3 +15,4 @@ class Deps:
     sandbox: Sandbox
     settings: Settings
     fetch_issue: Callable
+    store: Store | None = None  # without one there is nobody to ask, and a run ends with its answer
