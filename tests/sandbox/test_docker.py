@@ -144,6 +144,18 @@ def test_bad_workspace_id_is_refused(tmp_path, workspace_id):
         install(workspace_id, tmp_path, run=FakeDocker())
 
 
+def test_a_container_stops_itself_if_kulp_dies(tmp_path):
+    # Nothing on this machine would be left to kill it, and a hanging test runs for ever.
+    workspace(tmp_path)
+    fake = FakeDocker()
+    install("w1", tmp_path, run=fake)
+    run_test("w1", ".", None, tmp_path, timeout_s=300, run=fake)
+    for step, seconds in [("create", "930"), ("run", "330")]:  # after our own timeout has had its turn
+        argv = fake.argv(step)
+        start = argv.index("sh")
+        assert argv[start - 4 : start] == ["timeout", "-k", "10", seconds]
+
+
 def test_timeout_kills_container(tmp_path):
     docker = FakeDocker(hang="run")
     assert run_test("w1", "tests/test_kulp_1.py", "code", tmp_path, run=docker).outcome == "timeout"

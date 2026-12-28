@@ -30,6 +30,7 @@ LIMITS = [
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 ]  # fmt: skip
 INSTALL_TIMEOUT_S = 900
+GRACE_S = 30  # how much longer a container gives itself than we give it
 MAX_PYPROJECT_BYTES = 1_000_000
 TEST_GROUPS = ("test", "tests", "testing", "dev")
 # A line of a package list that names the checkout itself, and one that pins an exact version.
@@ -217,6 +218,11 @@ def _owned_by_root(entry: tarfile.TarInfo) -> tarfile.TarInfo:
     return entry
 
 
+def _ends_itself(seconds: int) -> list[str]:
+    # We kill a container that is too slow, but not if this process dies first.
+    return ["timeout", "-k", "10", str(seconds + GRACE_S)]
+
+
 def _container(
     run: Callable, base: str, script: str, copy: tuple[Path, str], save: str | None, *args: str
 ) -> tuple[bool, str]:
@@ -227,7 +233,7 @@ def _container(
     name = f"kulp-install-{uuid.uuid4().hex}"
     source, target = copy[0], PurePosixPath(copy[1])
     steps = [
-        ["docker", "create", "--name", name, *LIMITS, "-w", "/src", base, "sh", "-c", script, *(["sh", *args] if args else [])],
+        ["docker", "create", "--name", name, *LIMITS, "-w", "/src", base, *_ends_itself(INSTALL_TIMEOUT_S), "sh", "-c", script, *(["sh", *args] if args else [])],
         ["docker", "cp", "-", f"{name}:{target.parent}"],
         ["docker", "start", "-a", name],
         *([["docker", "commit", name, save]] if save else []),
@@ -351,7 +357,7 @@ def run_test(
     argv = [
         "docker", "run", "--rm", "-i", "--pull", "never", "--name", name, "--network", "none", *LIMITS,
         "-w", "/src", f"kulp-ws:{_checked_id(workspace_id)}",
-        "sh", "-c", TEST_SCRIPT, "sh", path, "keep" if code is None else "write", marker,
+        *_ends_itself(timeout_s), "sh", "-c", TEST_SCRIPT, "sh", path, "keep" if code is None else "write", marker,
         # Only for the whole suite: a new test that hangs may be showing a bug that hangs.
         *([LIMIT_PLUGIN] if path == "." else []),
     ]  # fmt: skip
