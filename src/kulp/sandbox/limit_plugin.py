@@ -19,9 +19,11 @@ def _too_slow(signum, frame):
 
 def _limited(item):
     signal.signal(signal.SIGALRM, _too_slow)
-    signal.alarm(SECONDS)
+    # Again every second until the test lets go: code can swallow one stop, and in a runaway
+    # recursion the handler often cannot even be called, which looks like any other RecursionError.
+    signal.setitimer(signal.ITIMER_REAL, SECONDS, 1)
     yield
-    signal.alarm(0)
+    signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 pytest_runtest_setup = pytest_runtest_call = pytest_runtest_teardown = pytest.hookimpl(hookwrapper=True)(_limited)

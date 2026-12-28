@@ -36,6 +36,27 @@ def test_code_that_catches_every_exception_is_still_stopped(tmp_path):
     assert result.failed_ids == ["test_x::test_hangs"]
 
 
+def test_a_stop_that_the_code_swallows_is_sent_again(tmp_path):
+    result = run(
+        tmp_path,
+        "def test_hangs():\n    swallowed = 0\n    while True:\n        try:\n            while True:\n"
+        "                pass\n        except BaseException:\n            swallowed += 1\n"
+        "            if swallowed > 1:\n                raise\n",
+    )
+    assert result.failed_ids == ["test_x::test_hangs"]
+
+
+def test_a_runaway_recursion_that_catches_its_own_errors_is_stopped(tmp_path):
+    # Almost all of its time is at the recursion limit, where the handler itself cannot be called.
+    result = run(
+        tmp_path,
+        "def dig():\n    for _ in range(2):\n        try:\n            dig()\n"
+        "        except RecursionError:\n            pass\n\n"
+        "def test_hangs():\n    dig()\n\ndef test_next():\n    pass\n",
+    )
+    assert result.failed_ids == ["test_x::test_hangs"] and result.passed == 1
+
+
 @pytest.mark.parametrize("when", ["", "    yield\n"])
 def test_a_hanging_fixture_is_stopped_too(tmp_path, when):
     result = run(
