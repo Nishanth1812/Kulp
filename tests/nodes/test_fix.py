@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,15 @@ def test_a_rejected_reply_is_told_why(state):
     used = deps([WHY, USELESS, FIXED])
     assert explain_fix(state, used)["fix"].source == "model"
     assert "rejected: the test still does not pass (failed AssertionError" in used.llm.prompts[2]
+
+
+def test_the_log_says_why_each_attempt_was_rejected(state, caplog):
+    caplog.set_level(logging.INFO, logger="kulp")
+    explain_fix(state, deps([WHY, "I cannot.", "Still cannot.", USELESS]))
+    said = [line.strip() for line in caplog.messages if "rejected:" in line]
+    assert said[0] == "rejected: the reply had no Python code block"
+    assert said[1].startswith("rejected: the test still does not pass (failed AssertionError")
+    assert len(said) == 2 and all("\n" not in line for line in said)  # the undo passed
 
 
 def test_a_reply_that_cannot_be_used_is_told_why_and_not_run(state):

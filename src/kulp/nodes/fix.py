@@ -95,6 +95,10 @@ def _verify(state: RunState, deps: Deps, fix: Fix, before: RunResult, cap_date: 
     return run, ""
 
 
+def _log_rejection(why: str) -> None:
+    log.info("    rejected: %s", " ".join(why.split())[:200])
+
+
 def _find_fix(state: RunState, deps: Deps, places: Places) -> tuple[Fix | None, RunResult | None, str]:
     """(a fix, the test's run with it, what the project's tests said)."""
     cap_date = commit_date(state.repo_dir, state.head_sha)  # the packages the culprit was confirmed with
@@ -141,11 +145,13 @@ def _find_fix(state: RunState, deps: Deps, places: Places) -> tuple[Fix | None, 
             slow = 0
             if code is None:
                 problems[path, name] = "the reply had no Python code block"
+                _log_rejection(problems[path, name])
                 continue
             try:
                 fix = replace_definition(state.repo_dir, path, name, code)
             except ValueError as error:
                 problems[path, name] = str(error)
+                _log_rejection(problems[path, name])
                 continue
             if fix.diff not in verdicts:
                 verdicts[fix.diff] = _verify(state, deps, fix, before, cap_date)
@@ -153,6 +159,7 @@ def _find_fix(state: RunState, deps: Deps, places: Places) -> tuple[Fix | None, 
             if run:
                 return fix, run, accepted
             problems[path, name] = last = why
+            _log_rejection(why)
     except LLMError as error:  # the undo below needs no model
         log.info("  the model cannot be reached: %s", error)
 
@@ -162,6 +169,7 @@ def _find_fix(state: RunState, deps: Deps, places: Places) -> tuple[Fix | None, 
         run, last = _verify(state, deps, fix, before, cap_date)
         if run:
             return fix, run, accepted
+        _log_rejection(last)
     if not last:
         return None, None, "no fix could be tried: the commit cannot be undone and no rewrite could be made"
     return None, None, f"no fix passed; the last one tried: {last}"
