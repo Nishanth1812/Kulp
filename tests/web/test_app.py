@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from kulp.deps import Deps
-from kulp.models import Culprit, Fix, ReproTest, RunResult, RunState, Tried
+from kulp.models import Culprit, Decision, Fix, ReproTest, RunResult, RunState, Tried
 from kulp.nodes.approve import publish_review
 from kulp.web.app import create_app, diff_files, trail
 from tests.fixtures.fakes import MemoryStore, bug_report
@@ -63,8 +63,12 @@ def resumed():
     return []
 
 
-def client_for(store, resumed):
-    app = create_app(store, resumed.append, PASSWORD, SECRET)
+def rendered(text, repo):
+    return f"<p>{repo} shows <em>{len(text)}</em></p>"
+
+
+def client_for(store, resumed, preview=rendered):
+    app = create_app(store, resumed.append, PASSWORD, SECRET, preview)
     app.testing = True
     return app.test_client()
 
@@ -307,6 +311,38 @@ def test_edit_saves_without_resuming(logged_in, store, resumed):
     row = store.get("r")
     assert (row["status"], row["payload"]["comment"], row["decision"]) == ("awaiting_approval", "Reworded.", None)
     assert resumed == [] and "Reworded." in get(logged_in).get_data(as_text=True)
+
+
+def decide_page(client, **data):
+    token = re.search(rb'name="csrf" value="([^"]+)"', get(client).data).group(1).decode()
+    return client.post("/runs/r/decision", data={"csrf": token, **data}, base_url="https://localhost")
+
+
+def test_preview_shows_what_github_makes_of_it_and_decides_nothing(logged_in, store, resumed):
+    before = store.get("r")["payload"]["comment"]
+    response = decide_page(logged_in, action="preview", comment="a <b> c", open_pr="on")
+    page = response.get_data(as_text=True)
+    assert response.status_code == 200 and "<p>o/r shows <em>7</em></p>" in page
+    assert ">a &lt;b&gt; c</textarea>" in page and 'name="open_pr" checked' in page  # nothing typed is lost
+    assert store.get("r")["payload"]["comment"] == before and store.get("r")["status"] == "awaiting_approval"
+    assert resumed == [] and "<em>" not in get(logged_in).get_data(as_text=True)
+
+
+def test_a_preview_that_fails_keeps_what_was_typed(store, resumed):
+    def down(text, repo):
+        raise RuntimeError("GitHub request /markdown failed: <timed out>")
+
+    response = decide_page(sign_in(client_for(store, resumed, down)), action="preview", comment="my words")
+    page = response.get_data(as_text=True)
+    assert response.status_code == 502 and "my words</textarea>" in page and "&lt;timed out&gt;" in page
+
+
+def test_a_decided_run_has_no_preview(logged_in, store):
+    token = re.search(rb'name="csrf" value="([^"]+)"', get(logged_in).data).group(1).decode()
+    store.decide("r", Decision(action="reject", comment="no"))
+    data = {"csrf": token, "action": "preview", "comment": "x"}
+    response = logged_in.post("/runs/r/decision", data=data, base_url="https://localhost")
+    assert response.status_code == 409 and b"<em>" not in response.data
 
 
 def test_reject_is_recorded_and_the_run_is_finished(logged_in, store, resumed):

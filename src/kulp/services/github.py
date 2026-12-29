@@ -5,6 +5,7 @@ import re
 import urllib.request
 from collections.abc import Callable
 from datetime import datetime
+from http.client import HTTPException
 from urllib.parse import quote
 
 API = "https://api.github.com"
@@ -36,7 +37,7 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_Redirects)
 
 
-def _send(path: str, token: str | None, request: urllib.request.Request):
+def _send(path: str, token: str | None, request: urllib.request.Request, read: Callable = json.load):
     request.add_header("Accept", "application/vnd.github+json")
     request.add_header("User-Agent", "kulp")
     if token:
@@ -44,8 +45,9 @@ def _send(path: str, token: str | None, request: urllib.request.Request):
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with _opener.open(request, timeout=30) as response:
-            return json.load(response)
-    except OSError as error:  # covers HTTP errors, no network and timeouts
+            return read(response)
+    # OSError covers HTTP errors, no network and timeouts; the others, a reply that is cut off or not what was asked for
+    except (OSError, HTTPException, ValueError) as error:
         raise RuntimeError(f"GitHub request {path} failed: {error}") from error
 
 
@@ -54,9 +56,13 @@ def _get_json(path: str, token: str | None):
     return _send(path, token, urllib.request.Request(f"{API}{path}{more}per_page=100"))
 
 
+def _with_body(method: str, path: str, body: dict) -> urllib.request.Request:
+    headers = {"Content-Type": "application/json"}
+    return urllib.request.Request(f"{API}{path}", json.dumps(body).encode(), headers, method=method)
+
+
 def _put_json(path: str, token: str | None, body: dict):
-    data, headers = json.dumps(body).encode(), {"Content-Type": "application/json"}
-    return _send(path, token, urllib.request.Request(f"{API}{path}", data, headers, method="PUT"))
+    return _send(path, token, _with_body("PUT", path, body))
 
 
 def fetch_issue(
@@ -118,3 +124,9 @@ def attach(repo: str, number: int, name: str, body: str, token: str | None = Non
     The address is in public preview, so the caller must be ready for it to fail.
     """
     send(f"/repos/{repo}/pulls/{number}/artifacts/{quote(name)}", token, {"body": body})
+
+
+def render_markdown(text: str, repo: str, token: str | None = None) -> str:
+    """The HTML GitHub shows for a comment on `repo`. GitHub has already made it safe. Nothing is posted."""
+    request = _with_body("POST", "/markdown", {"text": text, "mode": "gfm", "context": repo})
+    return _send("/markdown", token, request, lambda response: response.read().decode())

@@ -14,6 +14,7 @@ from kulp.services.github import (
     fetch_issue,
     parse_issue_url,
     pull_request_url,
+    render_markdown,
 )
 
 
@@ -99,11 +100,11 @@ def test_fetch_issue_rejects_a_pull_request():
         fetch_issue("a", "b", 7, get=get)
 
 
-def reply(request, code=200, body=None, location=None):
+def reply(request, code=200, body=None, location=None, raw=None):
     headers = email.message.Message()
     if location:
         headers["location"] = location
-    data = io.BytesIO(json.dumps(body).encode())
+    data = io.BytesIO(json.dumps(body).encode() if raw is None else raw)
     response = urllib.response.addinfourl(data, headers, request.full_url, code)
     response.msg = "reason"
     return response
@@ -264,3 +265,18 @@ def test_a_path_with_its_own_query_keeps_it(github):
     github.answer = lambda request: reply(request, body=[{"html_url": "u"}])
     assert pull_request_url("o/r", "b") == "u"
     assert github.requests[0].full_url.endswith("/pulls?state=all&head=o%3Ab&per_page=100")
+
+
+def test_markdown_is_rendered_by_github_as_a_comment_on_that_repository(github):
+    github.answer = lambda request: reply(request, raw="<p>caf\u00e9</p>".encode())
+    assert render_markdown("caf\u00e9", "o/r", "tok") == "<p>caf\u00e9</p>"
+    (request,) = github.requests
+    assert (request.get_method(), request.full_url) == ("POST", "https://api.github.com/markdown")
+    assert json.loads(request.data) == {"text": "caf\u00e9", "mode": "gfm", "context": "o/r"}
+
+
+@pytest.mark.parametrize("raw", [b"<html>", b"", b"\xff"])
+def test_a_reply_that_is_not_json_is_an_ordinary_failure(github, raw):
+    github.answer = lambda request: reply(request, raw=raw)
+    with pytest.raises(RuntimeError, match="/artifacts/Evidence failed"):  # the caller has a plan for this one
+        attach("o/r", 4, "Evidence", "text")

@@ -15,7 +15,15 @@ from kulp.graph import open_checkpointer, resume, run
 from kulp.models import RunState
 from kulp.sandbox.client import Sandbox, server_process
 from kulp.services import github_mcp
-from kulp.services.github import attach, changed_files, default_branch, fetch_issue, parse_issue_url, pull_request_url
+from kulp.services.github import (
+    attach,
+    changed_files,
+    default_branch,
+    fetch_issue,
+    parse_issue_url,
+    pull_request_url,
+    render_markdown,
+)
 from kulp.services.llm import make_llm
 from kulp.services.store import Store
 from kulp.web.app import create_app
@@ -124,12 +132,12 @@ def _resume_behind_the_page(url: str, run_id: str) -> None:
 def _serve() -> int:
     url = _required("DATABASE_URL")
     password, key = _required("KULP_WEB_PASSWORD"), _required("KULP_SECRET_KEY")
-    _required("GITHUB_TOKEN")  # better to refuse now than after the maintainer has clicked Approve
+    token = _required("GITHUB_TOKEN")  # better to refuse now than after the maintainer has clicked Approve
 
     def resume_later(run_id: str) -> None:
         Thread(target=_resume_behind_the_page, args=(url, run_id)).start()  # not a daemon: a post may finish
 
-    app = create_app(Store(url), resume_later, password, key)
+    app = create_app(Store(url), resume_later, password, key, partial(render_markdown, token=token))
     app.config["SESSION_COOKIE_SECURE"] = False  # it listens on this machine only, over plain http
     _show_progress()
     app.run(host="127.0.0.1", port=5000, debug=False)  # debug would let the browser run code here

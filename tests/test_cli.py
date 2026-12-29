@@ -285,9 +285,9 @@ def served(monkeypatch, fails=None):
 
     real = cli.create_app
 
-    def create_app(store, resume_later, password, secret_key):
+    def create_app(store, resume_later, *rest):
         seen["resume"] = resume_later
-        seen["app"] = real(store, resume_later, password, secret_key)
+        seen["app"] = real(store, resume_later, *rest)
         return seen["app"]
 
     monkeypatch.setattr(cli, "resume", resume)
