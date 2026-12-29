@@ -26,6 +26,17 @@ CREATE TABLE IF NOT EXISTS kulp_runs (
 """
 
 
+# Sign-in attempts by address. In the database, because a hosted page keeps nothing in memory between requests.
+SIGN_INS = """
+CREATE TABLE IF NOT EXISTS kulp_sign_ins (
+    address text PRIMARY KEY,
+    tries integer NOT NULL,
+    since timestamptz NOT NULL
+)
+"""
+_OLD = "now() - interval '15 minutes'"
+
+
 def _storable(value: Any) -> Any:
     """Postgres takes neither a NUL nor half a surrogate pair, and test output can hold both."""
     if isinstance(value, str):
@@ -70,6 +81,22 @@ class Store:
 
     def create_schema(self) -> None:
         self._change(SCHEMA)
+        self._change(SIGN_INS)
+
+    def sign_in_tries(self, address: str) -> int:
+        """Count one more attempt from `address`, and say how many it has made in the last 15 minutes or so."""
+        sql = (
+            "INSERT INTO kulp_sign_ins AS seen (address, tries, since) VALUES (%s, 1, now()) "
+            "ON CONFLICT (address) DO UPDATE SET "
+            f"tries = CASE WHEN seen.since < {_OLD} THEN 1 ELSE seen.tries + 1 END, "
+            f"since = CASE WHEN seen.since < {_OLD} THEN now() ELSE seen.since END "
+            "RETURNING tries"
+        )
+        with self._execute(sql, (address,)) as counted:
+            return counted.fetchone()["tries"]
+
+    def forget_sign_ins(self, address: str) -> None:
+        self._change(f"DELETE FROM kulp_sign_ins WHERE address = %s OR since < {_OLD}", (address,))
 
     def publish(self, run_id: str, payload: dict) -> None:
         self._change(

@@ -11,6 +11,7 @@ from kulp.services.github import (
     attach,
     changed_files,
     default_branch,
+    dispatch_resume,
     fetch_issue,
     parse_issue_url,
     pull_request_url,
@@ -280,3 +281,31 @@ def test_a_reply_that_is_not_json_is_an_ordinary_failure(github, raw):
     github.answer = lambda request: reply(request, raw=raw)
     with pytest.raises(RuntimeError, match="/artifacts/Evidence failed"):  # the caller has a plan for this one
         attach("o/r", 4, "Evidence", "text")
+
+
+def test_a_resume_is_asked_for_with_the_run_id_and_nothing_else(github):
+    github.answer = lambda request: reply(request, code=204, raw=b"")
+    dispatch_resume("o/demo", "tok", "abc123")
+    (request,) = github.requests
+    assert (request.get_method(), request.full_url) == ("POST", "https://api.github.com/repos/o/demo/dispatches")
+    assert json.loads(request.data) == {"event_type": "kulp-resume", "client_payload": {"run_id": "abc123"}}
+    assert request.get_header("Authorization") == "Bearer tok"
+
+
+def test_a_resume_github_refuses_is_a_failure(github):
+    github.answer = lambda request: reply(request, code=403, body={})
+    with pytest.raises(RuntimeError, match="dispatches failed"):
+        dispatch_resume("o/demo", "tok", "abc123")
+
+
+def test_a_token_pasted_with_a_new_line_still_works(github):
+    github.answer = lambda request: reply(request, code=204, raw=b"")
+    dispatch_resume("o/demo", " tok\n", "abc123")
+    assert github.requests[0].get_header("Authorization") == "Bearer tok"
+
+
+@pytest.mark.parametrize("token", ["to\nk", "to k\tk", "tok\u00e9"])
+def test_a_broken_token_is_refused_without_being_printed(github, token):
+    with pytest.raises(RuntimeError) as refused:
+        dispatch_resume("o/demo", token, "abc123")
+    assert "to" not in str(refused.value).replace("token", "") and github.requests == []

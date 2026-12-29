@@ -41,6 +41,9 @@ def _send(path: str, token: str | None, request: urllib.request.Request, read: C
     request.add_header("Accept", "application/vnd.github+json")
     request.add_header("User-Agent", "kulp")
     if token:
+        token = token.strip()  # a pasted one often ends with a new line
+        if not token.isascii() or not token.isprintable() or " " in token:  # the library's error would print it
+            raise RuntimeError(f"GitHub request {path} failed: the token holds characters no token has")
         # Unredirected, so urllib never copies the token to another address by itself.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
@@ -124,6 +127,13 @@ def attach(repo: str, number: int, name: str, body: str, token: str | None = Non
     The address is in public preview, so the caller must be ready for it to fail.
     """
     send(f"/repos/{repo}/pulls/{number}/artifacts/{quote(name)}", token, {"body": body})
+
+
+def dispatch_resume(repo: str, token: str, run_id: str) -> None:
+    """Ask `repo`'s workflow to carry this run on. Only the id is sent: the decision stays in the database."""
+    path = f"/repos/{repo}/dispatches"
+    request = _with_body("POST", path, {"event_type": "kulp-resume", "client_payload": {"run_id": run_id}})
+    _send(path, token, request, lambda response: None)  # GitHub answers with nothing
 
 
 def render_markdown(text: str, repo: str, token: str | None = None) -> str:

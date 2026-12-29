@@ -8,7 +8,7 @@
 {% if session.signed_in %}
 <p>You are signed in. Open a run from the link Kulp printed.</p>
 {% else %}
-{% if wrong %}<p class="alert" role="alert">That is not the password.</p>{% endif %}
+{% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
 <form method="post">
   <label for="password">Password</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>

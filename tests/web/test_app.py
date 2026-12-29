@@ -7,7 +7,8 @@ import pytest
 from kulp.deps import Deps
 from kulp.models import Culprit, Decision, Fix, ReproTest, RunResult, RunState, Tried
 from kulp.nodes.approve import publish_review
-from kulp.web.app import create_app, diff_files, trail
+from kulp.web import app as web
+from kulp.web.app import create_app, diff_files, from_env, trail
 from tests.fixtures.fakes import MemoryStore, bug_report
 
 PASSWORD, SECRET = "correct horse battery", "k" * 32
@@ -139,6 +140,79 @@ def test_the_session_cookie_is_locked_down(client):
 def test_a_weak_password_or_key_will_not_start(password, secret):
     with pytest.raises(ValueError, match="at least"):
         create_app(MemoryStore(), print, password, secret)
+
+
+def guess(client, password, address="203.0.113.1", **options):
+    return client.post("/login", data={"password": password}, environ_base={"REMOTE_ADDR": address}, **options)
+
+
+def test_too_many_guesses_are_refused_even_the_right_one(client):
+    assert [guess(client, "wrong").status_code for _ in range(10)] == [401] * 10
+    refused = guess(client, PASSWORD)
+    assert refused.status_code == 429 and b"Too many tries" in refused.data and "Set-Cookie" not in refused.headers
+    assert guess(client, PASSWORD, address="203.0.113.2").status_code == 302  # only that address is shut out
+
+
+def test_signing_in_clears_the_count(client, store):
+    for _ in range(2):
+        for _ in range(9):
+            guess(client, "wrong")
+        assert guess(client, PASSWORD).status_code == 302
+    assert store.sign_ins == {}
+
+
+def approve_with(store, failure, action="approve"):
+    def resume(run_id):
+        raise failure
+
+    app = create_app(store, resume, PASSWORD, SECRET, rendered)
+    client = sign_in(app.test_client())
+    return decide(client, action)
+
+
+def test_an_approval_that_cannot_be_passed_on_is_asked_again(store):
+    response = approve_with(store, RuntimeError("GitHub request /repos/o/r/dispatches failed: HTTP Error 403"))
+    page = response.get_data(as_text=True)
+    assert response.status_code == 502 and "HTTP Error 403" in page and 'value="approve"' in page
+    assert store.get("r")["status"] == "awaiting_approval" and store.get("r")["payload"]["comment"] == "Looks right."
+
+
+def test_an_unexpected_failure_to_pass_it_on_shows_only_its_kind(store):
+    response = approve_with(store, ValueError("Invalid header value b'Bearer secret'"))
+    assert response.status_code == 502 and b"ValueError" in response.data and b"secret" not in response.data
+    assert store.get("r")["status"] == "awaiting_approval"
+
+
+def test_a_rejection_stands_even_if_it_cannot_be_passed_on(store):
+    response = approve_with(store, RuntimeError("GitHub is down"), "reject")
+    assert response.status_code == 303 and store.get("r")["status"] == "rejected"
+
+
+HOSTED = {
+    "DATABASE_URL": "postgres://db",
+    "KULP_WEB_PASSWORD": PASSWORD + "\n",  # as pasted into a host's settings
+    "KULP_SECRET_KEY": SECRET,
+    "KULP_DISPATCH_REPO": "o/demo",
+    "KULP_DISPATCH_TOKEN": "tok",
+}
+
+
+def test_the_hosted_page_passes_an_approval_to_the_workflow(monkeypatch, store):
+    sent = []
+    monkeypatch.setattr(web, "Store", lambda url: store)
+    monkeypatch.setattr(web, "dispatch_resume", lambda *args: sent.append(args))
+    client = from_env(HOSTED).test_client()
+    proxied = {"X-Forwarded-For": "198.51.100.7", "X-Forwarded-Proto": "https"}
+    client.post("/login", data={"password": "wrong"}, headers=proxied)
+    assert store.sign_ins == {"198.51.100.7": 1}  # the visitor, not the host's own proxy
+    assert decide(sign_in(client)).status_code == 303 and sent == [("o/demo", "tok", "r")]
+    assert client.application.config["SESSION_COOKIE_SECURE"] is True
+
+
+@pytest.mark.parametrize("name", list(HOSTED))
+def test_the_hosted_page_will_not_start_half_set_up(name):
+    with pytest.raises(ValueError, match=name):
+        from_env(HOSTED | {name: " "})
 
 
 def test_page_shows_test_culprit_results_and_fix(logged_in):
