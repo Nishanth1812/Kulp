@@ -115,9 +115,10 @@ class MemoryStore:
         row["decision"] = decision.model_dump()
         return True
 
-    def reopen(self, run_id: str) -> None:
+    def reopen(self, run_id: str, problem: str = "") -> None:
         if (row := self.rows.get(run_id)) and row["status"] != "posted":
             row.update(status="awaiting_approval", decision=None)
+            row["payload"]["problem"] = problem
 
     def mark(self, run_id: str, status: str, url: str = "") -> None:
         if row := self.rows.get(run_id):

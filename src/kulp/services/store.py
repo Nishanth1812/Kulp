@@ -97,10 +97,12 @@ class Store:
             (status, _json(decision.model_dump()), run_id),
         )
 
-    def reopen(self, run_id: str) -> None:
+    def reopen(self, run_id: str, problem: str = "") -> None:
+        """Ask again. `problem` is why, shown on the review page."""
         self._change(
-            "UPDATE kulp_runs SET status = 'awaiting_approval', decision = NULL WHERE id = %s AND status <> 'posted'",
-            (run_id,),
+            "UPDATE kulp_runs SET status = 'awaiting_approval', decision = NULL, "
+            "payload = jsonb_set(payload, '{problem}', %s) WHERE id = %s AND status <> 'posted'",
+            (_json(problem), run_id),
         )
 
     def mark(self, run_id: str, status: str, url: str = "") -> None:

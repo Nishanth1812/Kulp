@@ -12,7 +12,11 @@ REAL = json.loads(Path(__file__).parents[1].joinpath("fixtures", "github_mcp_too
 
 
 class FakeGitHub:
-    """A server with the real one's five tools and reply shapes, that remembers what it was asked."""
+    """A server with the real one's five tools, that remembers what it was asked.
+
+    The replies are as a client with a current protocol gets them: the server swaps each tool's text for its
+    structured form. The comments shape was read from the real image; the writes' from its source.
+    """
 
     def __init__(self, comments=0, fails: dict[str, str] | None = None):
         self.calls, self.fails = [], fails or {}
@@ -28,12 +32,13 @@ class FakeGitHub:
         def issue_read(method: str, owner: str, repo: str, issue_number: int, page: int = 1, perPage: int = 30) -> str:
             record("issue_read", method=method, owner=owner, repo=repo, issue_number=issue_number, page=page,
                    perPage=perPage)  # fmt: skip
-            return json.dumps(self.existing[(page - 1) * perPage : page * perPage])
+            found = self.existing[(page - 1) * perPage : page * perPage]
+            return json.dumps({"comments": found, "method": method})
 
         @self.server.tool()
         def add_issue_comment(owner: str, repo: str, issue_number: int, body: str) -> str:
             record("add_issue_comment", owner=owner, repo=repo, issue_number=issue_number, body=body)
-            return json.dumps({"id": "1", "url": "https://github.com/o/r/issues/7#issuecomment-1"})
+            return json.dumps({"id": "1", "html_url": "https://github.com/o/r/issues/7#issuecomment-1"})
 
         @self.server.tool()
         def create_branch(owner: str, repo: str, branch: str, from_branch: str | None = None) -> str:
@@ -51,7 +56,7 @@ class FakeGitHub:
         ) -> str:
             record("create_pull_request", owner=owner, repo=repo, title=title, head=head, base=base, body=body,
                    draft=draft)  # fmt: skip
-            return json.dumps({"id": "2", "url": "https://github.com/o/r/pull/8"})
+            return json.dumps({"id": "2", "html_url": "https://github.com/o/r/pull/8"})
 
 
 def everything(github):

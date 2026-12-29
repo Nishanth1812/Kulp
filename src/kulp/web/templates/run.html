@@ -11,9 +11,10 @@
 <p><a href="https://github.com/{{ run.repo }}/issues/{{ run.issue_number }}">Read the issue on GitHub</a></p>
 {% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
 {% if row.status == "awaiting_approval" %}
-<p>Waiting for your decision. Nothing has been posted. <a href="#decide">Go to the decision</a></p>
+{% if run.problem %}<p class="alert" role="alert">The last approval failed: <span class="said">{{ run.problem }}</span>. Check the issue, then approve again.</p>{% endif %}
+<p>Waiting for your decision. <a href="#decide">Go to the decision</a></p>
 {% elif row.status == "approved" %}
-<p>Approved. If nothing appears on GitHub, run <code>kulp resume {{ row.id }}</code>.</p>
+<p>Approved. Reload in a moment to see the result. If nothing appears on GitHub, run <code>kulp resume {{ row.id }}</code>.</p>
 {% elif row.status == "rejected" %}
 <p>Rejected. Nothing will be posted.</p>
 {% elif row.url.startswith("https://") %}

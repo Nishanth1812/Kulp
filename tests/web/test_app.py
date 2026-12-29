@@ -224,6 +224,19 @@ def test_reject_is_recorded_and_the_run_is_finished(logged_in, store, resumed):
     assert b"Rejected" in get(logged_in).data
 
 
+def test_a_failed_post_is_shown_with_its_reason_until_it_is_approved_again(logged_in, store):
+    decide(logged_in)
+    store.reopen("r", "GitHubError: 403 <b>no</b>")
+    page = get(logged_in).get_data(as_text=True)
+    assert "The last approval failed" in page and "403 &lt;b&gt;no&lt;/b&gt;" in page and "<textarea" in page
+    decide(logged_in)
+    assert b"The last approval failed" not in get(logged_in).data
+
+
+def test_a_run_that_never_failed_shows_no_failure(logged_in):
+    assert b"last approval failed" not in get(logged_in).data
+
+
 def test_a_posted_run_links_to_the_comment(logged_in, store):
     store.mark("r", "posted", "https://github.com/o/r/issues/7#issuecomment-1")
     assert b'href="https://github.com/o/r/issues/7#issuecomment-1"' in get(logged_in).data

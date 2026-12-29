@@ -61,11 +61,15 @@ def _report(state: RunState) -> int:
     return 1
 
 
-def _fail(error: Exception) -> int:
-    message = f"Error: {type(error).__name__}: {error}"
+def _readable(error: Exception) -> str:
+    message = f"{type(error).__name__}: {error}"
     if url := os.environ.get("DATABASE_URL"):  # it holds a password, and errors like to quote it
         message = message.replace(url, "DATABASE_URL")
-    _show(message, file=sys.stderr)
+    return message
+
+
+def _fail(error: Exception) -> int:
+    _show(f"Error: {_readable(error)}", file=sys.stderr)
     return 1
 
 
@@ -112,7 +116,7 @@ def _resume_behind_the_page(url: str, run_id: str) -> None:
         _fail(error)
         store = Store(url)
         if (row := store.get(run_id)) and row["status"] == "approved":
-            store.reopen(run_id)  # so that Approve can be clicked again
+            store.reopen(run_id, _readable(error))  # so that Approve can be clicked again, knowing why
 
 
 def _serve() -> int:

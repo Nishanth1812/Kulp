@@ -33,7 +33,11 @@ def _where(repo: str) -> dict:
 
 
 class GitHub(McpSession):
-    """`repo` is "owner/name" throughout."""
+    """`repo` is "owner/name" throughout.
+
+    Replies are read in the form a client with a current protocol gets, which is not the plain list and `url`
+    an older one would: the server swaps each tool's text for its structured form.
+    """
 
     def _call(self, tool: str, **arguments) -> str:
         result, text = self._result(tool, arguments)
@@ -46,14 +50,15 @@ class GitHub(McpSession):
         found: list[dict] = []
         for page in count(1):  # GitHub hands out 100 at most, and 30 unless asked
             arguments = {"method": "get_comments", "issue_number": number, "page": page, "perPage": 100}
-            batch = json.loads(self._call("issue_read", **_where(repo), **arguments))
+            batch = json.loads(self._call("issue_read", **_where(repo), **arguments))["comments"]
             found += batch
             if len(batch) < 100:
                 return found
 
     def comment(self, repo: str, number: int, body: str) -> str:
         """The new comment's address."""
-        return json.loads(self._call("add_issue_comment", **_where(repo), issue_number=number, body=body))["url"]
+        reply = self._call("add_issue_comment", **_where(repo), issue_number=number, body=body)
+        return json.loads(reply)["html_url"]
 
     def create_branch(self, repo: str, branch: str) -> None:
         """From the default branch. A branch already there is fine: an earlier try made it."""
@@ -70,4 +75,4 @@ class GitHub(McpSession):
     def open_draft_pr(self, repo: str, title: str, body: str, head: str, base: str) -> str:
         """The pull request's address. Always a draft: a person decides when it is ready."""
         arguments = {"title": title, "body": body, "head": head, "base": base, "draft": True}
-        return json.loads(self._call("create_pull_request", **_where(repo), **arguments))["url"]
+        return json.loads(self._call("create_pull_request", **_where(repo), **arguments))["html_url"]

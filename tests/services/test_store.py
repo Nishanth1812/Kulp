@@ -91,6 +91,12 @@ def test_a_posted_run_is_never_reopened(db):
     assert "status <> 'posted'" in db.sql and "decision = NULL" in db.sql
 
 
+def test_reopening_keeps_why(db):
+    Store("u").reopen("r", f"GitHub is down{chr(0)}")
+    assert "jsonb_set(payload, '{problem}', %s)" in db.sql and db.params[1] == "r"
+    assert db.params[0].dumps(db.params[0].obj) == '"GitHub is down"'
+
+
 def test_mark_sets_the_status_and_the_address(db):
     Store("u").mark("r", "posted", "https://x/1")
     assert db.params == ("posted", "https://x/1", "r")

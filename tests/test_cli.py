@@ -328,6 +328,8 @@ def test_a_resume_that_fails_behind_the_page_can_be_approved_again(monkeypatch, 
     err = capsys.readouterr().err
     assert "GitHub is down" in err and "secret" not in err
     assert memory.get("r")["status"] == after  # a rejection is never undone
+    problem = memory.get("r")["payload"].get("problem", "")  # the page is where the maintainer will look
+    assert ("GitHub is down" in problem) is (action == "approve") and "secret" not in problem
 
 
 def test_the_review_link_uses_the_public_address(monkeypatch, capsys):
