@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from bench.collect import build, find, linked_issue, only_tests, tuning_issues, touched_tests
+from bench.collect import SAYS_IT_WORKED, build, find, linked_issue, only_tests, tuning_issues, touched_tests
 from bench.dataset import Entry
 from tests.fixtures.fakes import git, make_repo
 
@@ -150,28 +150,30 @@ class Github:
     def __call__(self, path, token):
         self.asked.append(path)
         if path.startswith("/search/issues"):
-            return {"items": [{"number": number} for number in self.pulls]}
+            numbers = list(self.pulls) if path.endswith("page=1") else []
+            items = [{"number": n, "body": self.pulls[n]["body"], "created_at": "2024-03-01T00:00:00Z"} for n in numbers]
+            return {"items": items}
         parts = path.split("/")
         if parts[4] == "issues":
             number = int(parts[5])
             if path.endswith("/comments"):
                 return [
                     {"body": "me too", "updated_at": "2024-01-01T00:00:00Z"},
-                    {"body": "fixed by now", "updated_at": "2024-09-01T00:00:00Z"},
+                    {"body": "a regression, fixed by now", "updated_at": "2024-09-01T00:00:00Z"},
                 ]
             extra = {"pull_request": {}} if number == 666 else {}
-            return {"title": f"bug {number}", "body": "it breaks", **extra}
+            text = self.pulls_for(number).get("issue", "This used to work.")
+            return {"title": f"bug {number}", "body": text, **extra}
         pull = self.pulls[int(parts[5])]
         if parts[-1] == "files":
             return [{"filename": name} for name in pull.get("files", ["src/a.py", "tests/test_a.py"])]
-        return {
-            "body": pull["body"],
-            "merge_commit_sha": pull.get("sha", "a" * 40),
-            "created_at": "2024-03-01T00:00:00Z",
-        }
+        return {"merge_commit_sha": "a" * 40}
+
+    def pulls_for(self, issue: int) -> dict:
+        return next(pull for pull in self.pulls.values() if (pull["body"] or "").endswith(f"#{issue}"))
 
 
-def test_find_keeps_fixes_that_name_an_issue_and_touch_a_test():
+def test_find_keeps_fixes_of_regressions_that_touch_a_test():
     github = Github(
         {
             1: {"body": "Fixes #10"},
@@ -180,6 +182,7 @@ def test_find_keeps_fixes_that_name_an_issue_and_touch_a_test():
             4: {"body": "Fixes #40", "files": ["tests/test_a.py"]},
             5: {"body": "Fixes #50"},  # used for tuning
             6: {"body": "Fixes #666"},  # that is a pull request
+            7: {"body": "Fixes #70", "issue": "It would be nice to have this. A regression test is easy."},
         }
     )
     found = find("o/r", "tok", get=github, skip={"https://github.com/o/r/issues/50"})
@@ -191,9 +194,45 @@ def test_find_keeps_fixes_that_name_an_issue_and_touch_a_test():
             "fix_pr": 1,
             "as_of": "2024-03-01T00:00:00Z",
             "test_files": ["tests/test_a.py"],
-            "issue_text": "bug 10\n\nit breaks\n\nme too",  # the later comment is hidden
+            "issue_text": "bug 10\n\nThis used to work.\n\nme too",  # the later comment is hidden
         }
     ]
+    # One page was not full, so no more were asked for.
+    assert sum(path.startswith("/search") for path in github.asked) == 1
+
+
+@pytest.mark.parametrize(
+    "text, is_one",
+    [
+        ("This used to work", True),
+        ("Regression in 8.1", True),
+        ("broken since 2.0", True),
+        ("after upgrading to 8.4 it fails", True),
+        ("it no longer strips codes", True),
+        ("this worked in version 3", True),
+        ("adds regression tests", False),
+        ("with regression coverage", False),
+        ("please add support for dates", False),
+    ],
+)
+def test_only_issues_saying_it_used_to_work_are_regressions(text, is_one):
+    assert bool(SAYS_IT_WORKED.search(text)) is is_one
+
+
+@pytest.mark.parametrize("status, stops", [("404: Not Found", False), ("403: rate limit exceeded", True)])
+def test_only_a_missing_issue_is_passed_over(status, stops):
+    github = Github({1: {"body": "Fixes #10"}})
+
+    def get(path, token):
+        if "/issues/10" in path:
+            raise RuntimeError(f"GitHub request {path} failed: HTTP Error {status}")
+        return github(path, token)
+
+    if stops:  # carrying on would lose candidates without saying so
+        with pytest.raises(RuntimeError):
+            find("o/r", "tok", get=get)
+    else:
+        assert find("o/r", "tok", get=get) == []
 
 
 @pytest.fixture
@@ -226,6 +265,8 @@ class Case:
         def evaluate(sha, cap_date=None):
             if self.outage:
                 raise RuntimeError("Docker is not running")
+            if "test_never" in case["test"]["code"] and sha != self.shas[2]:
+                return "bad"  # it asks for something that did not exist before the fix
             return "bad" if git(self.repo, "show", f"{sha}:state.txt") == "broken" else "good"
 
         return evaluate
@@ -280,6 +321,19 @@ def test_build_records_why_a_candidate_is_refused(tmp_path, fixed, fields, why):
     assert lines(out) == []
     [row] = lines(rejected)
     assert row["id"] == "o-r-10" and why in row["reason"] and "issue_text" not in row
+
+
+def test_each_new_test_is_tried_alone(tmp_path, fixed):
+    repo, shas = fixed
+    (repo / "tests" / "test_a.py").write_text(
+        "def test_old():\n    pass\n\ndef test_never():\n    pass\n\ndef test_new():\n    pass\n", encoding="utf-8"
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "--amend", "--no-edit")
+    shas[2] = git(repo, "rev-parse", "HEAD")
+    out, rejected = run(tmp_path, Case(fixed), candidate(fixed))
+    [entry] = [Entry(**line) for line in lines(out)]
+    assert "def test_new" in entry.test.code and "test_never" not in entry.test.code and not rejected.exists()
 
 
 def test_build_skips_what_it_has_already_settled(tmp_path, fixed):

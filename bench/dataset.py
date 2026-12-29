@@ -64,7 +64,7 @@ def build_entry(candidate: dict, evaluate_factory: Callable) -> Entry | str:
         return f"the search found no commit: {found.reason}"
     ok, why, _ = confirm(repo_dir, head, found.culprit, evaluate)
     if not ok:
-        return f"the culprit is not confirmed: {why}"
+        return f"the culprit is not confirmed ({found.culprit[:12]}): {why}"
 
     named = PR_IN_SUBJECT.search(subject(repo_dir, found.culprit))
     kept = {name: candidate[name] for name in ("id", "issue_url", "head_sha", "fix_sha", "fix_pr", "test", "as_of")}

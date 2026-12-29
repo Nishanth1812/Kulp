@@ -29,6 +29,15 @@ from kulp.services.gitrepo import commit_date, full_sha, read_file
 log = logging.getLogger("kulpbench")
 ROOT = Path(__file__).parents[1]
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+PAGES = 3  # of 100 merged fixes each, newest first
+MAX_TESTS = 4  # of one fix; each can cost a whole search
+# What a reporter writes about something that used to work. A "regression test" says nothing of the kind.
+SAYS_IT_WORKED = re.compile(
+    r"regress(?:ed|es|ion(?![ -](?:test|coverage|subtest|case)))|used to|no longer|stopped working"
+    r"|broken? (?:in|since|by|after)|worked (?:fine |correctly )?(?:in|on|before|with|until)"
+    r"|since (?:version |v)?\d|after (?:upgrad|updat)",
+    re.IGNORECASE,
+)
 
 
 def _is_test(node: ast.stmt) -> bool:
@@ -109,39 +118,52 @@ def tuning_issues(evals: Path = ROOT / "evals") -> set[str]:
     return {url for file in evals.glob("*") if file.is_file() for url in address.findall(file.read_text("utf-8"))}
 
 
-def find(repo: str, token: str | None, get: Callable = _get_json, skip: set[str] = frozenset()) -> list[dict]:
-    """Merged fixes of `repo` that call themselves regressions, close an issue and touch a test."""
+def _candidate(repo: str, item: dict, token: str | None, get: Callable, skip: set[str]) -> dict | None:
+    """One merged pull request from the search, if it fixes a regression and touches a test."""
     owner, name = repo.split("/")
-    # shortcut: the newest 100 matches only, read more pages if 30 cases cannot be had
-    search = get(f"/search/issues?q=repo:{repo}+is:pr+is:merged+regression&sort=created&order=desc", token)
+    issue = linked_issue(item["body"], repo)
+    url = f"https://github.com/{repo}/issues/{issue}"
+    if not issue or url in skip:
+        return None
+    try:
+        read = fetch_issue(owner, name, issue, token, as_of=item["created_at"], get=get)
+    except (ValueError, RuntimeError) as error:  # a pull request's number, or an issue since removed
+        if isinstance(error, RuntimeError) and not re.search(r"HTTP Error (404|410)\b", str(error)):
+            raise  # such as the rate limit: going on would lose candidates without saying so
+        log.info("  #%s left out: %s", issue, error)
+        return None
+    text = "\n\n".join([read["title"], read["body"], *read["comments"]])
+    if not SAYS_IT_WORKED.search(text):
+        return None
+    number = item["number"]
+    files = [file["filename"] for file in get(f"/repos/{repo}/pulls/{number}/files", token)]
+    python = [file for file in files if file.endswith(".py")]
+    tests = [file for file in python if "test" in file]
+    if not tests or len(tests) == len(python):  # no test, or nothing but tests changed
+        return None
+    sha = get(f"/repos/{repo}/pulls/{number}", token)["merge_commit_sha"]
+    if not sha:
+        return None
+    return {
+        "id": f"{owner}-{name}-{issue}",
+        "issue_url": url,
+        "fix_sha": sha,
+        "fix_pr": number,
+        "as_of": item["created_at"],
+        "test_files": tests,
+        "issue_text": text,
+    }
+
+
+def find(repo: str, token: str | None, get: Callable = _get_json, skip: set[str] = frozenset()) -> list[dict]:
+    """Merged fixes of `repo` for something that used to work."""
     found = []
-    for item in search["items"]:
-        number = item["number"]
-        pull = get(f"/repos/{repo}/pulls/{number}", token)
-        issue = linked_issue(pull["body"], repo)
-        url = f"https://github.com/{repo}/issues/{issue}"
-        if not issue or url in skip or not pull["merge_commit_sha"]:
-            continue
-        files = [file["filename"] for file in get(f"/repos/{repo}/pulls/{number}/files", token)]
-        python = [file for file in files if file.endswith(".py")]
-        tests = [file for file in python if "test" in file]
-        if not tests or len(tests) == len(python):  # no test, or nothing but tests changed
-            continue
-        try:
-            read = fetch_issue(owner, name, issue, token, as_of=pull["created_at"], get=get)
-        except ValueError:  # the number is a pull request
-            continue
-        found.append(
-            {
-                "id": f"{owner}-{name}-{issue}",
-                "issue_url": url,
-                "fix_sha": pull["merge_commit_sha"],
-                "fix_pr": number,
-                "as_of": pull["created_at"],
-                "test_files": tests,
-                "issue_text": "\n\n".join([read["title"], read["body"], *read["comments"]]),
-            }
-        )
+    for page in range(1, PAGES + 1):
+        query = f"repo:{repo}+is:pr+is:merged+linked:issue&sort=created&order=desc&page={page}"
+        items = get(f"/search/issues?q={query}", token)["items"]
+        found += [one for item in items if (one := _candidate(repo, item, token, get, skip))]
+        if len(items) < 100:
+            break
     return found
 
 
@@ -168,9 +190,18 @@ def _case(candidate: dict, repo_dir: str, evaluate_factory: Callable) -> Entry |
     else:
         return "no test was added or changed"
     # One file only: the sandbox writes the test beside the original, under its own name.
-    test = {"path": str(PurePosixPath(path).parent / "test_kulp_bench.py"), "code": only_tests(after, names)}
-    case = {**candidate, "repo_dir": repo_dir, "head_sha": head, "fix_sha": fix, "test": test}
-    return build_entry(case, evaluate_factory)
+    test_path = str(PurePosixPath(path).parent / "test_kulp_bench.py")
+    refusals = []
+    # Each alone: a fix often adds a test for something that never worked beside the one for what broke.
+    for one in names[:MAX_TESTS]:
+        test = {"path": test_path, "code": only_tests(after, [one])}
+        built = build_entry({**candidate, "repo_dir": repo_dir, "head_sha": head, "fix_sha": fix, "test": test},
+                            evaluate_factory)  # fmt: skip
+        if isinstance(built, Entry):
+            return built
+        log.info("  %s: %s", one, built)
+        refusals.append(f"{one}: {built}")
+    return "; ".join(refusals)
 
 
 def build(candidates: Path, out: Path, clone: Callable, evaluate_factory: Callable) -> None:

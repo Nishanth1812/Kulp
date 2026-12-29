@@ -23,10 +23,10 @@ One merged fix for a regression (something that used to work and then broke). Ea
 
 ```mermaid
 flowchart TD
-    A[find: merged pull requests that say regression] --> B{Closes an issue and touches a test?}
+    A[find: merged pull requests that close an issue] --> B{Does the issue say it used to work, and does the fix touch a test?}
     B -->|no| X[dropped]
     B -->|yes| C[build: check out the fix in the sandbox]
-    C --> D{Its new test fails before the fix and passes with it?}
+    C --> D{A new test fails before the fix and passes with it?}
     D -->|no| R[refused, with the reason]
     D -->|yes| E[find an older release where it passes, then binary search]
     E --> F{Culprit confirmed from three sides?}
@@ -36,9 +36,13 @@ flowchart TD
     G -->|no| H[kept, waiting for a person to check it]
 ```
 
+"Used to work" is read from the issue's words ("regression in", "no longer", "since 2.0"). A pull request that only says it adds a regression test does not count.
+
 The search and the confirmation are the same code Kulp uses in [Phase 2](2-find-culprit.md). Only the test differs: the fix's own test, not one Kulp wrote.
 
-Only the tests the fix added or changed are kept from its test file. The others may use things that older commits do not have, which would make the search misread them.
+Each test the fix added or changed is tried on its own, up to four. A fix often adds a test for something that never worked beside the one for what broke, and together they would pass on no older release.
+
+The rest of the test file is cut away, along with imports only the cut tests used. Otherwise a name that older code does not have stops the whole file from loading.
 
 ## Keeping the answer out
 
@@ -60,4 +64,6 @@ uv run python -m bench.collect build candidates.jsonl bench/kulpbench.jsonl
 ## Limits
 
 - Whether a case is right depends partly on the code being measured, since the same search confirms it. This is why a person checks each one, and why some cases the search failed on are to be labelled by hand.
+- A project whose tests need a package the sandbox does not install cannot give a case. Werkzeug's `xprocess` is one.
+- Only the newest 300 merged fixes of each project are searched.
 - The bug title and body are read as they are today. Edits made after the fix are only caught if they name a commit or pull request.

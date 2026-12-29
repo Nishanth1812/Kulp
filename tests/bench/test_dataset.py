@@ -145,6 +145,7 @@ def test_entry_rejected_if_the_search_finds_no_commit(history):
 def test_entry_rejected_if_culprit_unconfirmed(history):
     built = build_entry(candidate(history), evaluator(history, {"undone": "bad"}))
     assert built.startswith("the culprit is not confirmed")
+    assert history[1][2][:12] in built  # a person labelling it by hand starts from the suspect
 
 
 def test_entry_rejected_if_the_issue_gives_the_answer(history):
