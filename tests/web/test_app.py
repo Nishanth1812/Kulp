@@ -207,7 +207,7 @@ def test_the_trail_marks_the_culprit_and_which_side_each_commit_is_on():
     assert [step["side"] for step in steps] == ["before", "before", "culprit", "after"]
     assert [step["verdict"] for step in steps] == ["good", "skip", "bad", "bad"]
     # Commits next to each other sit close; a long untested stretch is wider, but never by its full length.
-    assert [step["gap"] for step in steps] == [0, 2.0, 0.0, 2.0]
+    assert [step["gap"] for step in steps] == [0, 3.0, 1.0, 3.0]
     assert steps[3]["delay"] == 0 and steps[2]["delay"] == max(step["delay"] for step in steps)
 
 

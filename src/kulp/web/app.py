@@ -67,9 +67,10 @@ def trail(tested: list[dict], culprit: str) -> list[dict]:
     found = next((place for place, step in enumerate(tested) if step["sha"] == culprit), len(tested))
     steps = []
     for place, step in enumerate(tested):
-        skipped = tested[place - 1]["back"] - step["back"] if place else 1
+        skipped = tested[place - 1]["back"] - step["back"] if place else 0
+        gap = 1 + math.log2(max(skipped, 1)) if place else 0
         side = "culprit" if place == found else "before" if place < found else "after"
-        steps.append({**step, "side": side, "gap": round(math.log2(max(skipped, 1)), 2), "delay": step["order"] * pace})
+        steps.append({**step, "side": side, "gap": round(gap, 2), "delay": step["order"] * pace})
     return steps
 
 
