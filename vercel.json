@@ -1,8 +1,16 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "regions": ["sin1"],
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "main": true
+    }
+  },
   "functions": {
     "app.py": {
-      "excludeFiles": "{tests/**,evals/**,docs/**,scripts/**,deploy/**,.github/**}"
+      "excludeFiles": "{tests/**,evals/**,docs/**,scripts/**,deploy/**,site/**,.github/**}"
     }
   }
 }

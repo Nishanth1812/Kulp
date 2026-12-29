@@ -60,7 +60,8 @@ They are kept in [deploy/workflows](../../deploy/workflows) and copied into the 
 [deploy/README.md](../../deploy/README.md) gives the steps. Two files at the top of the repository are for Vercel:
 
 - [app.py](../../app.py) is where Vercel looks for a Flask `app`. It adds `src/` to the import path, so the page works whether or not Kulp itself gets installed.
-- [vercel.json](../../vercel.json) leaves tests and docs out of the upload.
+- [vercel.json](../../vercel.json) says this is a Flask app, runs it in Singapore beside the database, deploys `main` only (no previews), and leaves tests and docs out of the function.
+- [.vercelignore](../../.vercelignore) matters only if you deploy from your own folder with the `vercel` command: it keeps `.env` from being uploaded, which Vercel would otherwise do.
 
 **The page needs almost nothing:** Flask, psycopg and pydantic, which are the project's plain dependencies. Everything the agent needs is in the `agent` extra, which Vercel does not install. The page was started from a clean environment holding only the plain set.
 

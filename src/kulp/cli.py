@@ -99,8 +99,9 @@ def _report(state: RunState) -> int:
 
 def _readable(error: Exception) -> str:
     message = f"{type(error).__name__}: {error}"
-    if url := os.environ.get("DATABASE_URL"):  # it holds a password, and errors like to quote it
-        message = message.replace(url, "DATABASE_URL")
+    for name in ("DATABASE_URL", "DATABASE_URL_UNPOOLED"):  # each holds a password, and errors like to quote it
+        if url := os.environ.get(name):
+            message = message.replace(url, name)
     return message
 
 
@@ -116,7 +117,8 @@ def _required(name: str) -> str:
 
 
 def _db_setup() -> int:
-    url = _required("DATABASE_URL")
+    # Hosts with a connection pooler give a second, direct address and ask for schema changes to go over it.
+    url = os.environ.get("DATABASE_URL_UNPOOLED") or _required("DATABASE_URL")
     Store(url).create_schema()  # first, because a bad address fails quickly and clearly here
     with open_checkpointer(url) as saver:
         saver.setup()

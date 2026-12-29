@@ -60,3 +60,19 @@ def test_the_setup_guide_names_every_setting_the_deployment_reads():
     names = set(re.findall(r"(?:secrets|vars)\.(\w+)", workflows)) | set(HOSTED)
     guide = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
     assert names and not sorted(name for name in names if f"`{name}`" not in guide)
+
+
+def test_the_host_is_told_what_this_is_and_where_to_run_it():
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    assert config["framework"] == "flask"  # a stray package.json must not make it a Node project
+    assert config["regions"] == ["sin1"]  # beside the database
+    # No previews: every branch is off, and a branch that any rule turns on is deployed.
+    assert config["git"]["deploymentEnabled"] == {"**": False, "main": True}
+
+
+def test_a_deploy_from_this_folder_uploads_no_secrets():
+    # Vercel's own list leaves `.env` in.
+    skipped = (ROOT / ".vercelignore").read_text(encoding="utf-8").splitlines()
+    assert ".env*" in skipped
+    needed = ("app.py", "src", "pyproject.toml", "uv.lock", "vercel.json", "README.md", ".python-version")
+    assert not [line for line in skipped if line.strip("/") in needed or line in ("*", "/*")]

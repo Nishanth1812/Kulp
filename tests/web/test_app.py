@@ -119,6 +119,16 @@ def test_signing_in_never_goes_somewhere_else(client, after):
     assert response.location == "/login"
 
 
+def test_the_bare_address_leads_to_the_sign_in_page(client):
+    reply = client.get("/")
+    assert (reply.status_code, reply.headers["Location"]) == (302, "/login")
+    assert client.get("/nothing-here").status_code == 404  # only the bare address is passed on
+
+
+def test_the_bare_address_tells_someone_signed_in_what_to_do(logged_in):
+    assert "You are signed in" in logged_in.get("/", follow_redirects=True).get_data(as_text=True)
+
+
 def test_signed_in_with_nowhere_to_go_says_what_to_do(logged_in):
     assert b"link Kulp printed" in get(logged_in, "/login").data
 

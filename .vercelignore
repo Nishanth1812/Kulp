@@ -1,0 +1,10 @@
+# For deploys made from this folder with the `vercel` command; a deploy from GitHub never holds these.
+.env*
+.neon
+.superpowers
+.pytest_cache
+.ruff_cache
+neon.ts
+package.json
+package-lock.json
+*.pdf

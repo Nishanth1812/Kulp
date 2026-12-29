@@ -13,7 +13,7 @@ git push origin v0.4.0
 
 1. Create a project at [neon.com](https://neon.com). Note its region.
 2. In **Connect**, turn **Connection pooling** on and copy the string. Its host name contains `-pooler`.
-3. Put it in your local `.env` as `DATABASE_URL`, then create the tables:
+3. Put it in your local `.env` as `DATABASE_URL`. Turn pooling off, copy that string too and put it in as `DATABASE_URL_UNPOOLED`: schema changes go over the direct address. Or let `neon env pull` write both. Then create the tables:
 
 ```
 uv run --extra agent --env-file .env kulp db-setup
@@ -37,7 +37,7 @@ The signal token can push to the target repository, so give it nothing else and 
 ## 4. Review page (Vercel)
 
 1. Import the Kulp repository at [vercel.com](https://vercel.com/new), with `main` as the production branch.
-2. Set the function region near your database.
+2. [vercel.json](../vercel.json) runs the page in Singapore (`sin1`). If your database is elsewhere, change `regions` to the [region](https://vercel.com/docs/regions) nearest it.
 3. Add these as secrets, for **Production only**, so that preview deployments of other branches never hold them:
 
 | Name | Value |
@@ -48,7 +48,7 @@ The signal token can push to the target repository, so give it nothing else and 
 | `KULP_DISPATCH_REPO` | `owner/name` of the target repository |
 | `KULP_DISPATCH_TOKEN` | the signal token |
 
-4. Deploy and note the address. `<address>/login` should show the sign-in page. The other branches' preview deployments fail to start, which is expected.
+4. Deploy and note the address. `<address>/login` should show the sign-in page. Only `main` is deployed: [vercel.json](../vercel.json) turns preview deployments off.
 
 Vercel's free plan is for non-commercial use.
 
