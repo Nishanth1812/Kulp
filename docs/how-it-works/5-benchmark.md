@@ -64,6 +64,6 @@ uv run python -m bench.collect build candidates.jsonl bench/kulpbench.jsonl
 ## Limits
 
 - Whether a case is right depends partly on the code being measured, since the same search confirms it. This is why a person checks each one, and why some cases the search failed on are to be labelled by hand.
-- A project whose tests need a package the sandbox does not install cannot give a case. Werkzeug's `xprocess` is one.
+- A project whose tests need a package the sandbox does not install cannot give a case. The installer reads `pyproject.toml`, not `requirements` files (Werkzeug), and has no coverage plugin for a project whose pytest settings ask for one (Arrow).
 - Only the newest 300 merged fixes of each project are searched.
 - The bug title and body are read as they are today. Edits made after the fix are only caught if they name a commit or pull request.
