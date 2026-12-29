@@ -31,6 +31,14 @@ from kulp.web.app import create_app
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # all but newline and tab
 
 
+def _tidy_environment() -> None:
+    """A value pasted into a host's settings often keeps a new line, which a database address does not survive."""
+    for name, value in list(os.environ.items()):
+        ours = name.startswith(("KULP_", "LANGFUSE_")) or name.endswith("_API_KEY")
+        if (ours or name in ("DATABASE_URL", "GITHUB_TOKEN")) and value != value.strip():
+            os.environ[name] = value.strip()
+
+
 def _show(text: str, file=None) -> None:
     # Text from the issue and the model ends up here; it must not be able to drive the terminal.
     print(CONTROL.sub("", text), file=file)
@@ -175,6 +183,7 @@ def _serve() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Exit code: 0 culprit found, 2 not reproduced or not sure, 1 error."""
+    _tidy_environment()
     for stream in (sys.stdout, sys.stderr):  # a redirected Windows console cannot print every character
         stream.reconfigure(encoding="utf-8", errors="replace")
 

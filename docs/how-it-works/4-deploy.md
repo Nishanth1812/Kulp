@@ -64,6 +64,12 @@ They are kept in [deploy/workflows](../../deploy/workflows) and copied into the 
 
 **The page needs almost nothing:** Flask, psycopg and pydantic, which are the project's plain dependencies. Everything the agent needs is in the `agent` extra, which Vercel does not install. The page was started from a clean environment holding only the plain set.
 
+## Checked on a real database
+
+Against Postgres 17: `db-setup` twice, 20 sign-in attempts sent at once (counted 1 to 20), the count starting again after 15 minutes, the hosted sign-in refusing the eleventh try, and a failed `kulp resume` putting its run back to waiting.
+
+It also found one bug. A `DATABASE_URL` pasted with a new line at its end, which a settings box keeps, made `kulp resume` try the address until it gave up. `kulp` now trims the values it reads.
+
 ## Test yourself
 
 1. Someone learns a run id and sends the signal themselves. What happens?

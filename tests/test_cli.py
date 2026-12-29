@@ -301,6 +301,19 @@ def test_in_a_job_with_nothing_to_review_the_summary_says_so(monkeypatch, capsys
     assert "from the issue" in capsys.readouterr().out
 
 
+def test_values_pasted_with_a_new_line_still_work(monkeypatch):
+    # A host's settings box keeps it, and Postgres then tries the address until it gives up.
+    calls = resumed(monkeypatch, RunState(run_id=RUN, issue_url=URL, status="posted"))
+    addresses = []
+    monkeypatch.setattr(cli, "open_checkpointer", lambda url: addresses.append(url) or nullcontext("saver"))
+    monkeypatch.setenv("DATABASE_URL", "postgres://h/db?sslmode=require\n")
+    monkeypatch.setenv("GITHUB_TOKEN", " tok\r\n")
+    monkeypatch.setattr(cli.github_mcp, "server_process", lambda token: f"server with {token}|")
+    monkeypatch.setattr(cli.github_mcp, "GitHub", lambda target: target)
+    assert cli.main(["resume", RUN]) == 0
+    assert addresses == ["postgres://h/db?sslmode=require"] and calls[0][1].github() == "server with tok|"
+
+
 def test_resume_of_an_unapproved_run_exits_1(monkeypatch, capsys):
     resumed(monkeypatch, fails="run r is not approved yet")
     assert cli.main(["resume", RUN]) == 1
