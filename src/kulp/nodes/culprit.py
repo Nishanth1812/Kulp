@@ -46,16 +46,20 @@ def _recorded(evaluate: Callable, tested: dict[str, str]) -> Callable:
 
 
 def _history(state: RunState, tested: dict[str, str]) -> list[Tried]:
-    tried = [
-        Tried(
-            sha=sha,
-            subject=subject(state.repo_dir, sha),
-            verdict=verdict,
-            back=commits_after(state.repo_dir, sha, state.head_sha),
-            order=order,
-        )
-        for order, (sha, verdict) in enumerate(tested.items())
-    ]
+    try:
+        tried = [
+            Tried(
+                sha=sha,
+                subject=subject(state.repo_dir, sha),
+                verdict=verdict,
+                back=commits_after(state.repo_dir, sha, state.head_sha),
+                order=order,
+            )
+            for order, (sha, verdict) in enumerate(tested.items())
+        ]
+    except Exception as error:  # it only illustrates the answer, so it must not cost us the answer
+        log.warning("The list of commits tested could not be made: %s", error)
+        return []
     return sorted(tried, key=lambda one: -one.back)
 
 

@@ -182,6 +182,15 @@ def test_full_path_finds_culprit(history, flushed, fix_step):
     assert deps.llm.calls == 1 and fix_step == [shas[2]] and state.explanation == "why"
 
 
+def test_a_trail_that_cannot_be_drawn_does_not_lose_the_culprit(history, flushed, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("git failed")
+
+    monkeypatch.setattr("kulp.nodes.culprit.commits_after", broken)
+    state = graph.run(URL, history_deps(history))
+    assert state.culprit.sha == history[1][2] and state.tested == []
+
+
 def test_not_reproduced_never_bisects(history, flushed):
     repo, shas = history
     git(repo, "switch", "--detach", shas[1])  # HEAD without the bug

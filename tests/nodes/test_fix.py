@@ -74,6 +74,7 @@ def test_model_fix_preferred_when_it_passes(state):
     assert out["fix"].source == "model" and text(out["fix"]) == GOOD.replace("a + b", "b + a")
     assert out["test_after"] == OK and out["suite_note"] == "the project's tests pass with the fix"
     assert out["explanation"] == f"{WHY}\n\nChanged: `calc.py:1` (add)"
+    assert out["model_explained"] is True
     assert used.llm.calls == 2 and used.sandbox.sources[0] == BROKEN  # the tests are run on HEAD first
     assert (".", 1800) in used.sandbox.paths
     assert used.sandbox.cap_dates == ["2022-01-15T00:00:00Z"] * 2  # the packages of HEAD's date
@@ -233,6 +234,7 @@ def test_the_test_must_pass_every_time(state):
 def test_unusable_explanation_falls_back_to_a_template(state, reply):
     out = explain_fix(state, deps([reply, reply, FIXED]))
     assert out["explanation"] == f"Commit {state.culprit.sha[:12]} changed `calc.py:1` (add)."
+    assert out["model_explained"] is False
 
 
 def test_a_commit_that_changes_no_function_still_gets_the_revert(state, tmp_path):

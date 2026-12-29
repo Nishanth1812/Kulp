@@ -35,6 +35,7 @@ def a_run(**fields) -> RunState:
             ],
             "culprit": Culprit(sha=SHA, subject="Rename separate()", diff="+x"),
             "explanation": "It renamed it.",
+            "model_explained": True,
             "fix": FIX,
             "suite_note": "the project's tests pass with the fix",
             "decision": Decision(action="approve", comment="Found it."),
@@ -306,11 +307,13 @@ def test_a_table_cell_cannot_break_out_of_the_table():
 
 def test_the_comment_says_which_part_a_model_wrote():
     assert "written by a model" in render_comment(a_run())
-    assert "written by a model" not in render_comment(a_run(explanation="", fix=None))
+    assert "written by a model" not in render_comment(a_run(explanation="", model_explained=False, fix=None))
+    stock = render_evidence(a_run(model_explained=False))  # the sentence Kulp writes when the model has no answer
+    assert "The fix was written by a model" in stock and "explanation" not in stock
 
 
 @pytest.mark.parametrize("render", [render_comment, render_evidence])
-@pytest.mark.parametrize("fields", [{}, {"explanation": "", "fix": None}])
+@pytest.mark.parametrize("fields", [{}, {"explanation": "", "model_explained": False, "fix": None}])
 def test_what_is_posted_says_it_comes_from_kulp(render, fields):
     assert "Kulp checked this by running the code, and a maintainer approved it." in render(a_run(**fields))
 

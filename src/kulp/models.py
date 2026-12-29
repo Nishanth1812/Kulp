@@ -125,6 +125,7 @@ class RunState(BaseModel):
     culprit: Culprit | None = None
     suspect: Culprit | None = None  # found by the search but not confirmed
     explanation: str = ""  # why the culprit causes the bug, with the places it changed
+    model_explained: bool = False  # else the explanation is Kulp's own sentence, or missing
     fix: Fix | None = None
     test_after: RunResult | None = None  # the test, with the fix in place
     suite_note: str = ""  # what the project's own tests said

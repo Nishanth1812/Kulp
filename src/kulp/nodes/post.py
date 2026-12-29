@@ -68,7 +68,7 @@ def _checks(state: RunState) -> str:
 def _authorship(state: RunState) -> str:
     """Where this comes from, and which of it a model wrote."""
     checked = "Kulp checked this by running the code, and a maintainer approved it."
-    parts = ["The explanation"] if state.explanation else []
+    parts = ["The explanation"] if state.model_explained else []
     if state.fix and state.fix.source == "model":
         parts.append("the fix" if parts else "The fix")
     if not parts:

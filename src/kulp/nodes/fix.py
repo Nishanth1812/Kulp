@@ -35,8 +35,8 @@ def _most_added_first(state: RunState, places: Places) -> Places:
     return sorted(places, key=size, reverse=True)  # equals stay in file order
 
 
-def _explain(state: RunState, deps: Deps, places: Places) -> str:
-    """The model's few words on why, followed by where. The places come from git alone."""
+def _explain(state: RunState, deps: Deps, places: Places) -> tuple[str, bool]:
+    """(why and where, whether a model wrote the why). The places come from git alone."""
     cited = ", ".join(f"`{path}:{line}` ({name})" for path, name, line in places[:10])
     limit = deps.settings.context_chars - 200  # room for the retry line `ask` may add
     report = state.report
@@ -57,8 +57,8 @@ def _explain(state: RunState, deps: Deps, places: Places) -> str:
         log.info("  no explanation from the model: %s", error)
         text = None
     if text is None:
-        return f"Commit {state.culprit.sha[:12]} changed {cited or 'no Python function'}."
-    return f"{text}\n\nChanged: {cited}" if cited else text
+        return f"Commit {state.culprit.sha[:12]} changed {cited or 'no Python function'}.", False
+    return f"{text}\n\nChanged: {cited}" if cited else text, True
 
 
 def _rewrite_prompt(state: RunState, path: str, source: str, problem: str, limit: int) -> str:
@@ -217,10 +217,13 @@ def explain_fix(state: RunState, deps: Deps) -> dict:
     with suppress(Exception):  # without them there is still an explanation and the undo
         places = changed_definitions(state.repo_dir, state.head_sha, state.culprit.sha)
         places = _most_added_first(state, places)
-    explanation = _explain(state, deps, places)
+    explanation, model_explained = _explain(state, deps, places)
     try:
         fix, test_after, note = _find_fix(state, deps, places)
     except Exception as error:  # the culprit is already found; a crash here must not lose it
         fix, test_after = None, None
         note = f"no fix: the search for one failed: {type(error).__name__}: {error}"
-    return {"explanation": explanation, "fix": fix, "test_after": test_after, "suite_note": note}
+    return {
+        "explanation": explanation, "model_explained": model_explained,
+        "fix": fix, "test_after": test_after, "suite_note": note,
+    }  # fmt: skip

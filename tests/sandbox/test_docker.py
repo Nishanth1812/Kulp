@@ -1,7 +1,9 @@
 import os
+import signal
 import subprocess
 import sys
 import tarfile
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -168,8 +170,14 @@ def test_writing_up_a_recursion_error_does_not_hang_the_suite(tmp_path):
     )
     script = TEST_SCRIPT.replace("/env/bin/python", sys.executable).replace("/tmp/", f"{tmp_path}/")
     argv = ["sh", "-c", script, "sh", ".", "keep", "MARK", docker.LIMIT_PLUGIN]
-    done = subprocess.run(argv, cwd=tmp_path, capture_output=True, timeout=30)
-    result = parse_junit(done.stdout.decode().partition("\nMARK\n")[2])
+    quiet = subprocess.DEVNULL
+    shell = subprocess.Popen(argv, cwd=tmp_path, stdout=subprocess.PIPE, stderr=quiet, start_new_session=True)
+    try:
+        out, _ = shell.communicate(timeout=30)
+    finally:
+        with suppress(ProcessLookupError):  # the whole group, or a pytest that hangs outlives its shell
+            os.killpg(shell.pid, signal.SIGKILL)
+    result = parse_junit(out.decode().partition("\nMARK\n")[2])
     assert result.failed_ids == ["test_x::test_recursion"] and result.passed == 1
 
 
