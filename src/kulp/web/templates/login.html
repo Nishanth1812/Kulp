@@ -1,7 +1,10 @@
 {% extends "base.html" %}
+{% from "base.html" import logo %}
 {% block title %}Sign in to Kulp{% endblock %}
 {% block body %}
-<h1>Kulp</h1>
+<main class="gate"><div class="in">
+{{ logo() }}
+<h1>Find the commit that broke it.</h1>
 {% if session.signed_in %}
 <p>You are signed in. Open a run from the link Kulp printed.</p>
 {% else %}
@@ -12,4 +15,5 @@
   <button class="go">Sign in</button>
 </form>
 {% endif %}
+</div></main>
 {% endblock %}

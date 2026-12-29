@@ -1,6 +1,7 @@
 """The review page. It reads and writes the run table only, so it can be deployed without the agent's packages."""
 
 import hmac
+import math
 import re
 import secrets
 from collections.abc import Callable
@@ -13,7 +14,8 @@ from kulp.models import COMMENT_LIMIT, Decision
 HEADERS = {
     # No scripts, nothing from elsewhere, and nobody may put the Approve button inside their own page.
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     ),
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
@@ -55,6 +57,22 @@ def diff_files(text: str) -> list[dict]:
     return files
 
 
+def trail(tested: list[dict], culprit: str) -> list[dict]:
+    """The tested commits, oldest first, with where each is drawn.
+
+    `gap` is the room before it: it grows with the commits skipped, but slowly, so a long history still fits.
+    `delay` (ms) shows them in the order they were tested.
+    """
+    pace = min(160, 1500 // max(len(tested), 1))
+    found = next((place for place, step in enumerate(tested) if step["sha"] == culprit), len(tested))
+    steps = []
+    for place, step in enumerate(tested):
+        skipped = tested[place - 1]["back"] - step["back"] if place else 1
+        side = "culprit" if place == found else "before" if place < found else "after"
+        steps.append({**step, "side": side, "gap": round(math.log2(max(skipped, 1)), 2), "delay": step["order"] * pace})
+    return steps
+
+
 def create_app(store, resume: Callable[[str], None], password: str, secret_key: str) -> Flask:
     """`store` is a Store; `resume` carries a decided run on, and must not make the request wait."""
     if len(password) < 12:
@@ -72,7 +90,7 @@ def create_app(store, resume: Callable[[str], None], password: str, secret_key: 
     )
 
     app.jinja_env.globals["comment_limit"] = COMMENT_LIMIT
-    app.jinja_env.filters["diff_files"] = diff_files
+    app.jinja_env.filters.update(diff_files=diff_files, trail=trail)
 
     @app.after_request
     def harden(response):

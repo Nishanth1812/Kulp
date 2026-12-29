@@ -193,6 +193,11 @@ def subject(repo_dir: str, sha: str) -> str:
     return _run(repo_dir, "log", "-1", "--format=%s", sha, "--")
 
 
+def commits_after(repo_dir: str, sha: str, head: str) -> int:
+    """How many commits `head` has that `sha` does not."""
+    return int(_run(repo_dir, "rev-list", "--count", f"{sha}..{head}", "--"))
+
+
 def diff(repo_dir: str, sha: str) -> str:
     """What the commit changed; for a merge, what it brought in."""
     return _run(repo_dir, "show", "--format=", "--diff-merges=first-parent", *PLAIN, sha, "--")[:MAX_DIFF]

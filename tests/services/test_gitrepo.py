@@ -6,6 +6,7 @@ import pytest
 from kulp.services.gitrepo import (
     changed_paths,
     commit_date,
+    commits_after,
     commit_files,
     diff,
     diff_between,
@@ -335,3 +336,8 @@ def test_commit_files_keeps_a_file_executable(make_repo):
 def test_commit_files_refuses_a_path_outside_the_project(two_commits, path):
     with pytest.raises(RuntimeError):
         commit_files(two_commits.path, "HEAD", {path: "x\n"})
+
+
+def test_commits_after_counts_what_came_later(tagged_repo):
+    assert commits_after(tagged_repo.path, "v1.0", "HEAD") == 2
+    assert commits_after(tagged_repo.path, "HEAD", "HEAD") == 0

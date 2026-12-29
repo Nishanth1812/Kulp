@@ -172,7 +172,13 @@ def test_full_path_finds_culprit(history, flushed, fix_step):
     assert (state.culprit.sha, state.culprit.subject) == (shas[2], "change 2")
     assert "+broken" in state.culprit.diff
     assert state.model == "m (groq)"
-    assert state.tested == {shas[3]: "bad", shas[1]: "good", shas[2]: "bad", "undone": "good"}
+    # Oldest first, each with how far back it is, whatever order they were tested in.
+    assert [(tried.sha, tried.verdict, tried.back, tried.order) for tried in state.tested] == [
+        (shas[1], "good", 2, 1),
+        (shas[2], "bad", 1, 2),
+        (shas[3], "bad", 0, 0),
+    ]
+    assert state.tested[1].subject == "change 2"
     assert deps.llm.calls == 1 and fix_step == [shas[2]] and state.explanation == "why"
 
 

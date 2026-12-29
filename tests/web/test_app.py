@@ -5,12 +5,18 @@ import sys
 import pytest
 
 from kulp.deps import Deps
-from kulp.models import Culprit, Fix, ReproTest, RunResult, RunState
+from kulp.models import Culprit, Fix, ReproTest, RunResult, RunState, Tried
 from kulp.nodes.approve import publish_review
-from kulp.web.app import create_app, diff_files
+from kulp.web.app import create_app, diff_files, trail
 from tests.fixtures.fakes import MemoryStore, bug_report
 
 PASSWORD, SECRET = "correct horse battery", "k" * 32
+TESTED = [
+    Tried(sha="eeee1111", subject="Release 1.0", verdict="good", back=9, order=1),
+    Tried(sha="dddd2222", subject="Tidy", verdict="skip", back=5, order=2),
+    Tried(sha="0123456789abcdef", subject="Rename separate()", verdict="bad", back=4, order=3),
+    Tried(sha="ffff0000", subject="Newest", verdict="bad", back=0, order=0),
+]
 
 
 def a_run(**fields) -> RunState:
@@ -30,7 +36,7 @@ def a_run(**fields) -> RunState:
                 log_tail="E  Traceback here",
             ),
             "model": "tiny (groq)",
-            "tested": {"ffff0000": "bad", "eeee1111": "good", "undone": "good"},
+            "tested": TESTED,
             "culprit": Culprit(sha="0123456789abcdef", subject="Rename separate()", diff="-old line\n+new line"),
             "explanation": "It renamed the function but not its caller.",
             "fix": Fix(files={"a.py": "x"}, diff="@@ -1 +1 @@\n-x = 0\n+x = 1", source="model"),
@@ -151,7 +157,8 @@ def test_page_shows_test_culprit_results_and_fix(logged_in):
         "E  Traceback here",
         "1 passed in 0.01s",
         'href="https://github.com/o/r/commit/ffff0000"',
-        "with 0123456789ab undone",
+        "4 of the 10 commits",
+        "Release 1.0",
         '<label for="comment">',
         'maxlength="60000"',  # less than GitHub's limit, to leave room for what posting adds
         'value="approve"',
@@ -166,7 +173,7 @@ def test_page_shows_test_culprit_results_and_fix(logged_in):
 
 
 def test_an_unsure_run_shows_why_and_offers_no_pull_request(resumed):
-    store = stored(status="not_sure", reason="the test is flaky", culprit=None, explanation="", fix=None, tested={},
+    store = stored(status="not_sure", reason="the test is flaky", culprit=None, explanation="", fix=None, tested=[],
                    test_after=None, suite_note="")  # fmt: skip
     page = get(sign_in(client_for(store, resumed))).get_data(as_text=True)
     assert "the test is flaky" in page and "def test_leap():" in page and 'name="open_pr"' not in page
@@ -179,6 +186,10 @@ def test_a_suspect_is_named_as_one(resumed):
     assert "Suspect, not confirmed" in page and "fedcba987654" in page
 
 
+def test_code_is_shown_without_ligatures(logged_in):
+    assert b"font-variant-ligatures: none" in get(logged_in).data  # or != may be drawn as one sign
+
+
 def test_code_in_the_explanation_is_shown_as_code(resumed):
     page = get(sign_in(client_for(stored(explanation="Changed: `a.py:3` (<b>)"), resumed))).data
     assert b"Changed: <code>a.py:3</code> (&lt;b&gt;)" in page
@@ -188,7 +199,28 @@ def test_a_run_saved_before_evidence_was_recorded_still_shows(logged_in, store):
     for name in ("tested", "model"):
         del store.rows["r"]["payload"][name]
     response = get(logged_in)
-    assert response.status_code == 200 and b"Commits tested" not in response.data
+    assert response.status_code == 200 and b"commits tested" not in response.data.lower()
+
+
+def test_the_trail_marks_the_culprit_and_which_side_each_commit_is_on():
+    steps = trail([tried.model_dump() for tried in TESTED], "0123456789abcdef")
+    assert [step["side"] for step in steps] == ["before", "before", "culprit", "after"]
+    assert [step["verdict"] for step in steps] == ["good", "skip", "bad", "bad"]
+    # Commits next to each other sit close; a long untested stretch is wider, but never by its full length.
+    assert [step["gap"] for step in steps] == [0, 2.0, 0.0, 2.0]
+    assert steps[3]["delay"] == 0 and steps[2]["delay"] == max(step["delay"] for step in steps)
+
+
+def test_a_long_search_does_not_take_long_to_show():
+    many = [Tried(sha=str(n), verdict="bad", back=99 - n, order=n).model_dump() for n in range(100)]
+    assert max(step["delay"] for step in trail(many, "0")) <= 1500
+
+
+def test_the_icon_is_served_to_anyone_and_allowed_by_the_page(client):
+    page = client.get("/login", base_url="https://localhost")
+    assert "img-src 'self'" in page.headers["Content-Security-Policy"] and b"/static/icon.svg" in page.data
+    icon = client.get("/static/icon.svg", base_url="https://localhost")
+    assert icon.status_code == 200 and icon.mimetype == "image/svg+xml"
 
 
 DIFF = """diff --git a/pkg/a.py b/pkg/a.py

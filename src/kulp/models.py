@@ -72,6 +72,16 @@ class Culprit(BaseModel):
     diff: str
 
 
+class Tried(BaseModel):
+    """One commit the search ran the test on."""
+
+    sha: str
+    subject: str = ""
+    verdict: Literal["good", "bad", "skip"]
+    back: int  # how many commits before HEAD
+    order: int  # when it was tested, from 0
+
+
 class Fix(BaseModel):
     """A change that was run and made the test pass."""
 
@@ -111,7 +121,7 @@ class RunState(BaseModel):
     doubted: bool = False  # the tests also fail on the release the reporter says works
     good_sha: str = ""  # a commit where the test passes
     model: str = ""  # which model answered, and whose
-    tested: dict[str, str] = {}  # commit -> what the test showed there; "undone" is HEAD without the culprit
+    tested: list[Tried] = []  # the commits the search looked at, oldest first
     culprit: Culprit | None = None
     suspect: Culprit | None = None  # found by the search but not confirmed
     explanation: str = ""  # why the culprit causes the bug, with the places it changed

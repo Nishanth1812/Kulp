@@ -36,8 +36,13 @@ def _fenced(code: str, language: str) -> str:
     return f"{fence}{language}\n{code}\n{fence}"
 
 
-def _table(heads: tuple[str, str], rows: list[tuple[str, str]]) -> str:
-    return "\n".join(f"| {left} | {right} |" for left, right in [heads, ("---", "---"), *rows])
+def _table(heads: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    return "\n".join(f"| {' | '.join(cells)} |" for cells in [heads, ("---",) * len(heads), *rows])
+
+
+def _cell(text: str) -> str:
+    """Untrusted text on one line of a table."""
+    return safe_markdown(" ".join(text.split())).replace("|", "\\|")
 
 
 def _folded(title: str, content: str) -> str:
@@ -50,23 +55,27 @@ def _checks(state: RunState) -> str:
     if state.head_run:
         how = f" with `{state.head_run.exception_type}`" if state.head_run.exception_type else ""
         rows.append((f"New test on `{state.head_sha[:12]}`", f"❌ fails{how}"))
+    if state.culprit:  # it is only named once this holds
+        rows.append((f"New test with {state.culprit.sha[:12]} undone", "✅ passes"))
     if state.fix:
         rows.append(("New test with the fix", "✅ passes"))
         if state.suite_note:
-            note = safe_markdown(" ".join(state.suite_note.split())).replace("|", "\\|")
+            note = _cell(state.suite_note)
             rows.append(("The project's own tests", f"✅ {note[0].upper()}{note[1:]}"))
     return _table(("Check", "Result"), rows) if rows else ""
 
 
 def _authorship(state: RunState) -> str:
-    """Who wrote what, or "" if no model wrote any of it."""
+    """Where this comes from, and which of it a model wrote."""
+    checked = "Kulp checked this by running the code, and a maintainer approved it."
     parts = ["The explanation"] if state.explanation else []
     if state.fix and state.fix.source == "model":
         parts.append("the fix" if parts else "The fix")
     if not parts:
-        return ""
+        return checked
     name = f" (`{state.model}`)" if state.model else ""
-    return f"{' and '.join(parts)} {'were' if len(parts) > 1 else 'was'} written by a model{name}, so read with care."
+    were = "were" if len(parts) > 1 else "was"
+    return f"{checked} {' and '.join(parts)} {were} written by a model{name}, so read with care."
 
 
 def render_evidence(state: RunState) -> str:
@@ -74,17 +83,18 @@ def render_evidence(state: RunState) -> str:
     issue = f"[issue #{state.report.issue_number}]({state.issue_url})"
     parts = [
         f"## Evidence for the fix to {issue}",
-        "The results below come from running the code in a sandbox, not from a model.",
         _authorship(state),
         _checks(state),
     ]
     if state.tested:
-        undone = f"`{state.head_sha[:12]}` with {state.culprit.sha[:12]} undone" if state.culprit else "undone"
-        rows = [(undone if sha == "undone" else sha, VERDICTS[verdict]) for sha, verdict in state.tested.items()]
+        rows = []
+        for tried in state.tested:
+            first = ", and is where it starts" if state.culprit and tried.sha == state.culprit.sha else ""
+            rows.append((tried.sha, _cell(tried.subject), VERDICTS[tried.verdict] + first))
         parts += [
             "### Commits tested",
-            "The new test was run on each of these to find the commit that broke it.",
-            _table(("Commit", "New test"), rows),
+            f"Kulp tested {len(rows)} of the {state.tested[0].back + 1} commits in this stretch, oldest first.",
+            _table(("Commit", "Subject", "New test"), rows),
         ]
     runs = [(f"Before the fix, on {state.head_sha[:12]}", state.head_run), ("With the fix", state.test_after)]
     shown = [_folded(title, _fenced(run.log_tail, "text")) for title, run in runs if run and run.log_tail]

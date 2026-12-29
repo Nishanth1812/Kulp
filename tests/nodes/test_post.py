@@ -4,7 +4,7 @@ import time
 import pytest
 
 from kulp.deps import Deps
-from kulp.models import COMMENT_LIMIT, Culprit, Decision, Fix, ReproTest, RunResult, RunState
+from kulp.models import COMMENT_LIMIT, Culprit, Decision, Fix, ReproTest, RunResult, RunState, Tried
 from kulp.nodes.post import post, render_comment, render_evidence, safe_markdown
 from kulp.services.github_mcp import GitHubError
 from tests.fixtures.fakes import MemoryStore, bug_report
@@ -27,7 +27,12 @@ def a_run(**fields) -> RunState:
             "head_run": RunResult(outcome="failed", exception_type="ValueError", log_tail="E  ValueError: bad date"),
             "test_after": RunResult(outcome="passed", log_tail="1 passed in 0.01s"),
             "model": "tiny (groq)",
-            "tested": {"aaaa1111": "bad", "bbbb2222": "good", "cccc3333": "skip", "undone": "good"},
+            "tested": [
+                Tried(sha="bbbb2222", subject="Add a | b @bob", verdict="good", back=9, order=1),
+                Tried(sha="cccc3333", subject="Tidy", verdict="skip", back=5, order=2),
+                Tried(sha=SHA, subject="Rename separate()", verdict="bad", back=4, order=3),
+                Tried(sha="aaaa1111", subject="Release", verdict="bad", back=0, order=0),
+            ],
             "culprit": Culprit(sha=SHA, subject="Rename separate()", diff="+x"),
             "explanation": "It renamed it.",
             "fix": FIX,
@@ -291,7 +296,7 @@ def test_the_comment_has_a_table_of_what_was_run():
 
 def test_a_comment_without_a_fix_claims_nothing_about_one():
     body = render_comment(a_run(fix=None, test_after=None, suite_note="no fix passed; the last one tried: a | b"))
-    assert "❌ fails with" in body and "✅" not in body and "fix" not in body.lower().replace("no fix", "")
+    assert "❌ fails with" in body and "fix" not in body.lower()
 
 
 def test_a_table_cell_cannot_break_out_of_the_table():
@@ -304,6 +309,12 @@ def test_the_comment_says_which_part_a_model_wrote():
     assert "written by a model" not in render_comment(a_run(explanation="", fix=None))
 
 
+@pytest.mark.parametrize("render", [render_comment, render_evidence])
+@pytest.mark.parametrize("fields", [{}, {"explanation": "", "fix": None}])
+def test_what_is_posted_says_it_comes_from_kulp(render, fields):
+    assert "Kulp checked this by running the code, and a maintainer approved it." in render(a_run(**fields))
+
+
 def test_the_evidence_shows_everything_that_was_run():
     text = render_evidence(a_run())
     for wanted in (
@@ -311,19 +322,20 @@ def test_the_evidence_shows_everything_that_was_run():
         "r1abcdef99",
         "abc123def4567890",
         "https://github.com/o/r/issues/7",
-        "| aaaa1111 | ❌ fails |",
-        "| bbbb2222 | ✅ passes |",
-        "| cccc3333 | ❔ no clear answer |",
-        "with 0123456789ab undone | ✅ passes |",
+        "| bbbb2222 | Add a \\| b `@bob` | ✅ passes |",
+        "| cccc3333 | Tidy | ❔ no clear answer |",
+        f"| {SHA} | Rename separate() | ❌ fails, and is where it starts |",
+        "| aaaa1111 | Release | ❌ fails |",
+        "| New test with 0123456789ab undone | ✅ passes |",
+        "tested 4 of the 10 commits",
         "```text\nE  ValueError: bad date\n```",
         "```text\n1 passed in 0.01s\n```",
     ):
         assert wanted in text, wanted
-    assert text.index("aaaa1111") < text.index("bbbb2222")
 
 
 def test_evidence_of_a_run_saved_before_it_was_recorded_still_renders():
-    text = render_evidence(a_run(model="", tested={}, head_run=None, test_after=None))
+    text = render_evidence(a_run(model="", tested=[], head_run=None, test_after=None))
     assert "Commits tested" not in text and "Test output" not in text and "``" not in text.replace("```", "")
 
 

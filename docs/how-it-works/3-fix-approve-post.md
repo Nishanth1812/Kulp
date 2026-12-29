@@ -133,7 +133,9 @@ flowchart TD
 uv run --env-file .env kulp serve
 ```
 
-[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It is laid out like a GitHub pull request: the checks first, then the culprit and its diff, the explanation, the fix, the new test, the [evidence](#the-evidence) and the draft comment to edit. The evidence is on the page because you should see everything that will become public before you approve it.
+[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It opens with the trail of commits Kulp tested, oldest to newest, with the culprit where green turns red. Then come why it broke, the fix, the new test, the [evidence](#the-evidence) and the draft comment to edit, with the checks alongside. The evidence is on the page because you should see everything that will become public before you approve it.
+
+The dots on the trail appear in the order they were tested. The space between two of them grows with the number of commits skipped, but slowly (by its logarithm), so a search over thousands still fits.
 
 | Button | Does |
 |---|---|
@@ -154,6 +156,8 @@ The page imports Flask and the run table only, so it can be deployed without Lan
 There is no limit on wrong passwords, so the password has to be long.
 
 **If carrying on fails** (GitHub down, say), the run goes back to waiting and the page shows why, so Approve can be clicked again. A rejection is never undone. If `kulp serve` is stopped in the middle, run `kulp resume <run-id>`.
+
+**The look means something.** Marigold marks the culprit, in the logo and on the trail. Green and red mean passes and fails. Keep new parts to that. Code is shown without ligatures, because a font that draws `!=` as one sign hides what is really in a diff. The logo is a "k" drawn as a commit graph, with the culprit where its lines meet: [the icon](../../src/kulp/web/static/icon.svg), [the banner](../images/banner.svg).
 
 ## Talking to GitHub
 
@@ -191,7 +195,7 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 A pull request Kulp opens gets a document attached, "Kulp evidence", so nobody has to take its word:
 
 - what the new test did before and with the fix, and what the project's own tests did;
-- every commit that was tested to find the culprit, with the result;
+- every commit that was tested to find the culprit, oldest first, with its title and the result;
 - the test's output, before and with the fix;
 - which parts a model wrote, and which model;
 - the run's id and the exact commit that was tested.
@@ -230,6 +234,7 @@ The whole path, on a small test repository with a bug planted in an old commit, 
 - It named the right commit, explained it correctly and found a fix on the first attempt, in about four minutes. The fix works but is untidy: it imports `re` and defines a table again inside the function.
 - GitHub showed nothing until Approve was clicked. Then there was exactly one comment and one draft pull request.
 - A second Approve for the same run was refused, and GitHub still had one of each.
+- A second run, after the evidence was added, attached it to its pull request at the first try.
 
 **What it does not show:** the bug was small and planted, so this proves the path and not how often a fix is found. The new test also only checks that the call no longer crashes, because the bug was a crash. A fix that returned a wrong number would pass it, and only the project's own tests could catch that.
 

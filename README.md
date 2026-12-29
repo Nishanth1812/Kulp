@@ -1,3 +1,5 @@
+![Kulp. Find the commit that broke it.](docs/images/banner.svg)
+
 # Kulp
 
 Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, or says it is not sure, and proposes a fix that it has run. After you approve, it posts a comment and can open a draft pull request with the evidence attached: every commit it tested, the test output before and after, and which model wrote what.
@@ -37,6 +39,8 @@ To decide about a saved run, set `KULP_WEB_PASSWORD`, `KULP_SECRET_KEY` and `GIT
 ```
 uv run --env-file .env kulp serve
 ```
+
+![The review page: the commits tested, with the one that broke it marked, why, the fix and the checks](docs/images/review-page.png)
 
 Approving posts to GitHub by itself; `kulp resume <run-id>` does the same by hand. Nothing is posted without your approval.
 

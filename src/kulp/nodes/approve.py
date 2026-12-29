@@ -35,7 +35,7 @@ def publish_review(state: RunState, deps: Deps) -> dict:
             "fix_source": state.fix and state.fix.source,
             "suite_note": state.suite_note,
             "model": state.model,
-            "tested": list(state.tested.items()),  # a list, because Postgres does not keep the order of keys
+            "tested": [plain(tried) for tried in state.tested],
             "comment": render_comment(state),
         },
     )

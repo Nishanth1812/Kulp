@@ -7,8 +7,8 @@ from kulp.analysis.bisect import NOT_CHECKED_OUT, NOT_INSTALLED, bisect, make_ev
 from kulp.analysis.confirm import confirm
 from kulp.analysis.good_point import find_good
 from kulp.deps import Deps
-from kulp.models import Culprit, RunState
-from kulp.services.gitrepo import diff, subject
+from kulp.models import Culprit, RunState, Tried
+from kulp.services.gitrepo import commits_after, diff, subject
 
 log = logging.getLogger(__name__)
 
@@ -38,10 +38,25 @@ def _recorded(evaluate: Callable, tested: dict[str, str]) -> Callable:
 
     def recorded(sha: str, cap_date: str | None = None) -> str:
         verdict = evaluate(sha, cap_date)
-        tested["undone" if cap_date else sha] = verdict  # that commit exists only in this checkout
+        if not cap_date:  # with one, it is HEAD with the suspect undone, which exists only in this checkout
+            tested[sha] = verdict
         return verdict
 
     return recorded
+
+
+def _history(state: RunState, tested: dict[str, str]) -> list[Tried]:
+    tried = [
+        Tried(
+            sha=sha,
+            subject=subject(state.repo_dir, sha),
+            verdict=verdict,
+            back=commits_after(state.repo_dir, sha, state.head_sha),
+            order=order,
+        )
+        for order, (sha, verdict) in enumerate(tested.items())
+    ]
+    return sorted(tried, key=lambda one: -one.back)
 
 
 def _describe(repo_dir: str, sha: str) -> Culprit:
@@ -67,7 +82,7 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
                     "status": "culprit_found",
                     "reason": "the test fails at this commit, passes just before it and passes with it undone",
                     "culprit": _describe(state.repo_dir, sha), "good_sha": good, "test": test, "head_run": head_run,
-                    "tested": tested,
+                    "tested": _history(state, tested),
                 }  # fmt: skip
             suspect = _describe(state.repo_dir, sha) if sha else None
         except Exception as error:  # the bug is already reproduced; a crash here must not lose that
@@ -81,6 +96,7 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
         first_reason = first_reason or reason
         if suspect and not unconfirmed:  # it got furthest, so its reason and test are the ones to show
             unconfirmed = {
-                "suspect": suspect, "reason": reason, "test": test, "head_run": head_run, "tested": tested,
+                "suspect": suspect, "reason": reason, "test": test, "head_run": head_run,
+                "tested": _history(state, tested),
             }  # fmt: skip
     return {"status": "not_sure", "reason": first_reason, **unconfirmed}

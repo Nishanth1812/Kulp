@@ -4,70 +4,134 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Kulp{% endblock %}</title>
+<link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
 <style>
-  :root { color-scheme: light dark; --bg: #fff; --ink: #1f2328; --muted: #59636e; --rule: #d1d9e0; --panel: #f6f8fa;
-          --link: #0969da; --good: #1a7f37; --bad: #cf222e; --wait: #9a6700; --go: #1f7f3a;
-          --added: #dafbe1; --added-n: #aceebb; --removed: #ffebe9; --removed-n: #ffcecb; --hunk: #ddf4ff; }
+  /* Marigold (--mark) means the culprit and nothing else. Green and red mean passes and fails. */
+  :root { color-scheme: light dark;
+          --deep: #0d3542; --on-deep: #f2f8f9; --on-deep-quiet: #b3cdd4; --mark: #ffb81c;
+          --pass-deep: #5fd394; --fail-deep: #ff8a7a; --skip-deep: #8fa9b1;
+          --bg: #fff; --panel: #f3f7f8; --ink: #11262d; --quiet: #51666e; --rule: #d5e0e3;
+          --link: #0b6078; --go: #0d3542; --on-go: #fff; --pass: #157347; --fail: #c0362c;
+          --added: #def7e6; --added-n: #b9ebcb; --removed: #ffe9e6; --removed-n: #ffcfc9; --hunk: #e6f1f4;
+          --mono: ui-monospace, "Cascadia Code", SFMono-Regular, Consolas, monospace; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #0d1117; --ink: #f0f6fc; --muted: #9198a1; --rule: #3d444d; --panel: #151b23;
-            --link: #4493f8; --good: #3fb950; --bad: #f85149; --wait: #d29922; --go: #238636;
-            --added: #12261e; --added-n: #1c4428; --removed: #25171c; --removed-n: #542426; --hunk: #121d2f; }
+    :root { --deep: #0e3440; --bg: #09171c; --panel: #10242b; --ink: #e6f0f2; --quiet: #9db3ba; --rule: #24404a;
+            --link: #7cc7da; --go: #bfe6f0; --on-go: #09232c; --pass: #5fd394; --fail: #ff8a7a;
+            --added: #10301f; --added-n: #1a4a30; --removed: #351b1b; --removed-n: #552826; --hunk: #12303a; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: .9375rem/1.55 system-ui, sans-serif;
-         overflow-wrap: break-word; }
-  header { padding: .8rem 1rem; background: var(--panel); border-bottom: 1px solid var(--rule); }
-  header strong { margin-right: .75rem; }
-  main { margin: 0 auto; max-width: 64rem; padding: 1.5rem 1rem 4rem; }
-  h1 { margin: 0 0 .6rem; font-size: 1.65rem; font-weight: 500; line-height: 1.25; }
-  h2 { margin: 2rem 0 .6rem; font-size: 1.15rem; }
-  a { color: var(--link); }
-  code, pre, .diff, textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-  code { font-size: .87em; padding: .15em .35em; border-radius: 6px; background: var(--panel); }
-  .quiet { color: var(--muted); }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); overflow-wrap: break-word;
+         font: 1rem/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  .wrap { margin: 0 auto; max-width: 74rem; padding: 0 1.5rem; }
+  h1 { margin: 0; font-size: clamp(1.6rem, 1.1rem + 2vw, 2.4rem); font-weight: 650; line-height: 1.15;
+       letter-spacing: -.02em; text-wrap: balance; }
+  h2 { margin: 0 0 .75rem; font-size: 1.3rem; font-weight: 650; letter-spacing: -.01em; }
+  h3 { margin: 0 0 .5rem; font-size: 1rem; }
+  p { margin: 0 0 1rem; max-width: 44rem; }
+  a { color: var(--link); text-underline-offset: .18em; }
+  /* No ligatures: some fonts draw != as one sign, and a reviewer must see what is really there. */
+  code, pre, .diff, textarea { font-family: var(--mono); font-variant-ligatures: none; }
+  code { font-size: .86em; } pre code { font-size: inherit; }
+  p code, li code { padding: .12em .35em; border-radius: 4px; background: var(--panel); }
+  a code { color: inherit; }
+  .quiet { color: var(--quiet); }
   .said { white-space: pre-wrap; }
-  .status { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin: 0; padding-bottom: 1rem;
-            border-bottom: 1px solid var(--rule); }
-  .pill { padding: .25rem .8rem; border-radius: 2rem; color: #fff; font-weight: 600; background: #59636e; }
-  .pill.wait { background: #9a6700; } .pill.good { background: #1a7f37; } .pill.bad { background: #cf222e; }
-  .alert { padding: .75rem 1rem; border: 1px solid var(--bad); border-radius: 6px; }
-  .box { margin: 0 0 1rem; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
-  .box > .top { padding: .55rem 1rem; background: var(--panel); border-bottom: 1px solid var(--rule); font-weight: 600; }
-  .box > .in { padding: .25rem 1rem; }
-  .box pre { margin: 0; border: 0; border-radius: 0; }
-  .checks { list-style: none; margin: 0; padding: 0; }
-  .checks li { display: flex; gap: .7rem; padding: .6rem 1rem; }
-  .checks li + li { border-top: 1px solid var(--rule); }
-  .mark { flex: none; font-weight: 700; } .mark.good { color: var(--good); } .mark.bad { color: var(--bad); }
-  .mark.wait { color: var(--wait); }
-  .checks > li > div { min-width: 0; }
-  pre { margin: .75rem 0; padding: .75rem 1rem; overflow-x: auto; font-size: .8rem; line-height: 1.5;
-        background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; }
-  pre code { padding: 0; background: none; font-size: inherit; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; border-radius: 3px; }
+
+  .hero { background: var(--deep); color: var(--on-deep); padding: 1.25rem 0 1.75rem; }
+  .hero a { color: inherit; } .hero .quiet { color: var(--on-deep-quiet); }
+  .hero :focus-visible { outline-color: var(--mark); }
+  .bar { display: flex; align-items: center; gap: 1.1rem; margin-bottom: 2.25rem; }
+  .logo { display: block; height: 2rem; }
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; max-width: none; margin: 1rem 0 0; }
+  .pill { padding: .1rem .75rem; border: 1.5px solid currentColor; border-radius: 2rem; font-weight: 600; }
+  .pill.good { color: var(--pass-deep); } .pill.bad { color: var(--fail-deep); }
+
+  /* The search, drawn as it happened. */
+  .trail { display: flex; align-items: center; list-style: none; margin: 2rem 0 0; padding: .6rem 0; overflow-x: auto; }
+  .trail li { position: relative; display: flex; align-items: center; min-width: 1.75rem; }
+  .trail li::before { content: ""; flex: 1; height: 3px; min-width: .35rem; background: var(--pass-deep); }
+  .trail li.after::before { background: var(--fail-deep); }
+  .trail li:first-child { min-width: 0; } .trail li:first-child::before { display: none; }
+  .trail a { display: grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; }
+  .trail a::before { content: ""; width: .8rem; height: .8rem; border-radius: 50%; background: var(--pass-deep); }
+  .trail .bad a::before { background: var(--fail-deep); }
+  .trail .skip a::before { background: var(--deep); border: 2.5px solid var(--skip-deep); }
+  .trail .culprit a { width: 2rem; height: 2rem; border: 3px solid var(--mark); }
+  .trail .culprit a::before { width: 1rem; height: 1rem; background: var(--mark); }
+  .trail a:hover { background: rgb(255 255 255 / .16); }
+  .ends { display: flex; justify-content: space-between; gap: 1.5rem; font-size: .875rem; color: var(--on-deep-quiet); }
+  .ends span:last-child { text-align: right; }
+  .found { margin: 1.1rem 0 0; font-size: 1.1rem; }
+  .found b { color: var(--mark); font-weight: 650; }
+  @media (prefers-reduced-motion: no-preference) {
+    .trail a { animation: tested .3s both cubic-bezier(.2, 1.4, .5, 1); }
+    @keyframes tested { from { opacity: .35; transform: scale(.45); } }
+  }
+
+  .page { display: grid; gap: 2.5rem 3.5rem; padding-top: 2.25rem; padding-bottom: 5rem; }
+  .page > div { min-width: 0; }
+  section { margin-bottom: 3rem; }
+  @media (min-width: 62rem) {
+    .page { grid-template-columns: minmax(0, 1fr) 18rem; }
+    .side { order: 2; } .side > div { position: sticky; top: 1.5rem; }
+  }
+  .checks { list-style: none; margin: 0 0 1.5rem; padding: 0; font-size: .925rem; line-height: 1.45; }
+  .checks li { display: flex; gap: .65rem; padding: .6rem 0; border-bottom: 1px solid var(--rule); }
+  .checks li > div { min-width: 0; }
+  .mark { flex: none; width: 1.1em; font-weight: 700; } .mark.good { color: var(--pass); } .mark.bad { color: var(--fail); }
+  .mark.skip { color: var(--quiet); }
+  .alert { max-width: none; margin-bottom: 2rem; padding: .85rem 1.1rem; border-left: 4px solid var(--fail); background: var(--panel); }
+
+  pre { margin: 0; padding: .9rem 1.1rem; overflow-x: auto; font-size: .82rem; line-height: 1.55; background: var(--panel);
+        border-radius: 8px; }
+  .file { margin: 0 0 1rem; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+  .file > .name { padding: .5rem 1.1rem; border-bottom: 1px solid var(--rule); background: var(--panel); font-weight: 600; }
+  .file pre { border-radius: 0; background: none; }
   .scroll { overflow-x: auto; }
-  .diff { width: 100%; border-collapse: collapse; font-size: .8rem; line-height: 1.55; }
-  .diff td { padding: 0 .75rem; white-space: pre; }
-  .diff .n { width: 1%; min-width: 2.75rem; padding: 0 .5rem; text-align: right; color: var(--muted); user-select: none; }
+  .diff { width: 100%; border-collapse: collapse; font-size: .82rem; line-height: 1.6; }
+  .diff td { padding: 0 .9rem; white-space: pre; }
+  .diff .n { width: 1%; min-width: 2.75rem; padding: 0 .55rem; text-align: right; color: var(--quiet); user-select: none; }
   .diff .add { background: var(--added); } .diff .add .n { background: var(--added-n); color: var(--ink); }
   .diff .del { background: var(--removed); } .diff .del .n { background: var(--removed-n); color: var(--ink); }
-  .diff .hunk { background: var(--hunk); color: var(--muted); }
-  summary { padding: .55rem 0; cursor: pointer; color: var(--link); }
-  label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
-  .check { font-weight: 400; }
-  textarea, input[type=password] { display: block; width: 100%; padding: .6rem .75rem; background: var(--bg);
-        color: var(--ink); border: 1px solid var(--muted); border-radius: 6px; font-size: .85rem; line-height: 1.5; }
-  input[type=password] { max-width: 24rem; font-size: 1rem; }
-  .top label { margin: 0; }
-  .buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
-  button { padding: .45rem 1rem; font: inherit; font-weight: 600; border-radius: 6px; cursor: pointer;
-        background: var(--panel); color: var(--ink); border: 1px solid var(--rule); }
-  button.go { background: var(--go); border-color: var(--go); color: #fff; }
-  button.no { color: var(--bad); }
-  :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .diff .hunk { background: var(--hunk); color: var(--quiet); }
+  .proof { border-top: 1px solid var(--rule); }
+  details { border-bottom: 1px solid var(--rule); }
+  summary { padding: .75rem 0; cursor: pointer; font-weight: 600; }
+  summary:hover { color: var(--link); }
+  details > pre, details > .file, details > .scroll { margin-bottom: 1rem; }
+  .commits { width: 100%; border-collapse: collapse; font-size: .925rem; }
+  .commits th { text-align: left; font-weight: 600; color: var(--quiet); }
+  .commits th, .commits td { padding: .4rem 1rem .4rem 0; border-top: 1px solid var(--rule); vertical-align: top; }
+  .commits .culprit td { font-weight: 650; }
+
+  .decide { padding: 1.5rem; border-radius: 12px; background: var(--panel); }
+  label { display: block; font-weight: 600; margin: 0 0 .4rem; }
+  .check { display: flex; gap: .55rem; align-items: baseline; margin: 1rem 0 0; font-weight: 400; }
+  .check input { accent-color: var(--link); }
+  textarea, input[type=password] { display: block; width: 100%; padding: .75rem .9rem; color: var(--ink); background: var(--bg);
+        border: 1px solid var(--quiet); border-radius: 8px; font-size: .85rem; line-height: 1.55; }
+  input[type=password] { font-size: 1rem; }
+  .buttons { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.25rem; }
+  button, .button { display: inline-block; padding: .6rem 1.2rem; border: 1px solid var(--quiet); border-radius: 8px;
+        background: var(--bg); color: var(--ink); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+  button:hover, .button:hover { border-color: var(--ink); }
+  .go { background: var(--go); border-color: var(--go); color: var(--on-go); }
+  .no { color: var(--fail); }
+
+  .gate { min-height: 100vh; display: grid; align-content: center; background: var(--deep); color: var(--on-deep); }
+  .gate .in { width: min(22rem, 100% - 3rem); margin: 0 auto; }
+  .gate .logo { height: 4rem; margin-bottom: 1rem; }
+  .gate h1 { margin-bottom: 2.25rem; font-size: 1.15rem; font-weight: 400; letter-spacing: 0; color: var(--on-deep-quiet); }
+  .gate .go { width: 100%; margin-top: 1rem; background: var(--on-deep); border-color: var(--on-deep); color: #0d3542; }
+  .gate .alert { background: none; padding: 0 0 0 .8rem; border-color: var(--fail-deep); }
+  .gate :focus-visible { outline-color: var(--mark); }
 </style>
 </head>
+{% macro logo() %}<svg class="logo" viewBox="4 1 118 58" role="img" aria-label="Kulp"><g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"><path d="M12 6v36M12 28 30 13M12 28l19 14"/><path d="M43 14v16a11 11 0 0 0 22 0V14M65 30v12M78 6v36M91 14v40"/><circle cx="104" cy="28" r="13"/><circle cx="12" cy="28" r="6.5" fill="#ffb81c" stroke="none"/></g></svg>{% endmacro %}
 <body>
-<header><strong>Kulp</strong>{% block where %}{% endblock %}</header>
-<main>{% block body %}{% endblock %}</main>
+{% block body %}{% endblock %}
 </body>
 </html>
