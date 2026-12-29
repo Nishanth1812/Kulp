@@ -2,11 +2,11 @@
 
 **Goal:** a maintainer sees the evidence and approves before anything reaches GitHub.
 
-**Built:** tasks 1 to 6 of 7: writing a fix, [somewhere to keep a run](#saving-a-run), [the pause for approval](#waiting-for-approval), [the review page](#the-review-page), [the connection to GitHub](#talking-to-github) and [posting](#posting). What is left is task 7, trying it all on a real test repository. The fix step's tests use a stand-in for Docker and the model; it has also run on two real bugs, [below](#on-real-bugs).
+**Built:** all of it: writing a fix, [somewhere to keep a run](#saving-a-run), [the pause for approval](#waiting-for-approval), [the review page](#the-review-page), [the connection to GitHub](#talking-to-github) and [posting](#posting). It has run from start to end [on real GitHub](#the-acceptance-run). Whether it finds fixes for harder bugs is not shown yet: [on two real ones](#on-real-bugs) it found none.
 
 ## Explain and fix
 
-[nodes/fix.py](../../src/kulp/nodes/fix.py) takes a run that found a culprit and adds four things to it: `explanation`, `fix`, `test_after` (the new test with the fix in place) and `suite_note` (what the project's own tests said).
+[nodes/fix.py](../../src/kulp/nodes/fix.py) takes a run that found a culprit and adds five things to it: `explanation`, `model_explained` (whether a model wrote it), `fix`, `test_after` (the new test with the fix in place) and `suite_note` (what the project's own tests said).
 
 ```mermaid
 flowchart TD
@@ -123,7 +123,7 @@ flowchart TD
 
 **`interrupt()` runs its step again from the top on resume.** That is why writing the row is a separate step before it: nothing in `approve` may write anything.
 
-**Stopping part way is safe.** If posting fails, the next `resume` runs only the posting, with the decision the database holds then. A run that has finished stays finished. Two `resume` calls at the very same moment are not guarded here; the posting step will have to check GitHub for its own comment first.
+**Stopping part way is safe.** If posting fails, the next `resume` runs only the posting, with the decision the database holds then. A run that has finished stays finished. Two `resume` calls at the very same moment are kept apart by [the posting step](#posting).
 
 [Posting](#posting) is the only step after approval.
 
@@ -139,25 +139,28 @@ The dots on the trail appear in the order they were tested. The space between tw
 
 | Button | Does |
 |---|---|
+| Preview | shows the comment as GitHub will; nothing is saved |
 | Save edits | keeps the comment; the run stays waiting |
 | Approve | records the decision, then carries the run on in the background |
 | Reject | records the decision; nothing is posted |
 
-The page imports Flask and the run table only, so it can be deployed without LangGraph or any model library; a test holds it to that. Carrying a run on needs those, which is why `create_app` is handed a `resume` function: `kulp serve` passes one that calls the graph.
+**Preview asks GitHub.** The text goes to GitHub's own [Markdown service](https://docs.github.com/en/rest/markdown/markdown), so what you see is what will be posted, and Kulp needs no Markdown library. Nothing is posted, but the draft does leave your machine. If GitHub cannot be reached, the page says so and keeps your text. The page has no script, so Preview is a form button that brings the page back, and Write is a radio button that only CSS reacts to.
+
+The page imports Flask, the run table and that one GitHub call, so it can be deployed without LangGraph or any model library; a test holds it to that. Carrying a run on needs those, which is why `create_app` is handed a `resume` function: `kulp serve` passes one that calls the graph.
 
 **This page is what stands between the model's words and your GitHub account**, so:
 
 - A password signs you in (12 characters at least; use 20 or more). The key that signs the cookie must be 32 at least, because whoever guesses it needs no password.
 - Every decision carries a token from your session, so another site cannot post the form for you. The cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` everywhere except `kulp serve`, which listens on your machine only.
-- The issue, the test and the model's text are all untrusted. They are escaped, and the page allows no script at all.
+- The issue, the test and the model's text are all untrusted. They are escaped, and the page allows no script at all. The preview is the one piece of HTML shown as it is: GitHub has cleaned it, and the ban on scripts still holds.
 - No other site may frame the page, so nobody can trick a click onto Approve.
-- Enter in the form presses **Save edits**, the harmless button.
+- Enter in the form presses **Preview**, a harmless button.
 
 There is no limit on wrong passwords, so the password has to be long.
 
 **If carrying on fails** (GitHub down, say), the run goes back to waiting and the page shows why, so Approve can be clicked again. A rejection is never undone. If `kulp serve` is stopped in the middle, run `kulp resume <run-id>`.
 
-**The look means something.** Marigold marks the culprit, in the logo and on the trail. Green and red mean passes and fails. Keep new parts to that. Code is shown without ligatures, because a font that draws `!=` as one sign hides what is really in a diff. The logo is a "k" drawn as a commit graph, with the culprit where its lines meet: [the icon](../../src/kulp/web/static/icon.svg), [the banner](../images/banner.svg).
+**The look means something.** The page is black on white. Green and red are the only colours, and they mean what they mean in git and in a test run: added and passes, removed and fails. On the trail a ring passes and a disc fails, so it also reads without colour, and the culprit is the first red. Keep new parts to that. Code is shown without ligatures, because a font that draws `!=` as one sign hides what is really in a diff. The logo is a "k" drawn as a commit graph, with the culprit where its lines meet: [the icon](../../src/kulp/web/static/icon.svg), [the banner](../images/banner.svg).
 
 ## Talking to GitHub
 
@@ -207,8 +210,6 @@ It uses GitHub's [pull request artifacts](https://docs.github.com/en/rest/pulls/
 **The repository may have moved on.** The fix is whole files, so pushing them over newer ones would undo other people's work. Before opening a pull request, `post` asks GitHub which files changed since the commit Kulp worked on. If one of them is a file it would push, or GitHub cannot say (history rewritten, more than 300 files), there is no pull request and the diff goes in the comment instead.
 
 **Text that cannot bite.** The draft is built from the issue, the commit and the model, all untrusted. `safe_markdown` wraps `@names` in backticks so nobody is notified, turns stray backticks into quotes and escapes HTML, so none of it can swallow the rest of the comment. Code goes in a fence longer than any run of backticks inside it. What you then type on the review page is posted as you typed it, mentions included.
-
-## On real bugs
 
 ## On real bugs
 
@@ -271,7 +272,7 @@ These came out of the real runs. The first three would have broken any use of Ku
 7. Why is there a `kulp_runs` table when the checkpoint already holds everything?
 8. Why does `approve` not write the review itself before calling `interrupt()`?
 9. Why does `create_app` take a `resume` function instead of calling the graph?
-10. Why is Save edits the first button?
+10. Why is Preview the first button?
 11. Why is the server limited to five tools when the token already limits what can be done?
 12. Checking for the marker comment before posting is not enough on its own. Why?
 13. Why is a pull request skipped when an unrelated-looking commit touched `pkg/a.py`?
