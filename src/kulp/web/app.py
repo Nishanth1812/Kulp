@@ -1,17 +1,26 @@
 """The review page. It reads and writes the run table only, so it can be deployed without the agent's packages."""
 
 import hmac
+import logging
 import math
+import os
 import re
 import secrets
-from collections.abc import Callable
-from functools import wraps
+from collections.abc import Callable, Mapping
+from functools import partial, wraps
 
 from flask import Flask, abort, redirect, render_template, request, session, url_for
 from markupsafe import Markup
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from kulp.models import COMMENT_LIMIT, Decision
-from kulp.services.github import render_markdown
+from kulp.services.github import dispatch_resume, render_markdown
+from kulp.services.store import Store
+
+log = logging.getLogger(__name__)
+
+SIGN_IN_TRIES = 10  # from one address in 15 minutes
+HOSTED = ("DATABASE_URL", "KULP_WEB_PASSWORD", "KULP_SECRET_KEY", "KULP_DISPATCH_REPO", "KULP_DISPATCH_TOKEN")
 
 HEADERS = {
     # No scripts, nothing from elsewhere, and nobody may put the Approve button inside their own page.
@@ -130,20 +139,24 @@ def create_app(
             draft["problem"], status = str(error), 502
         return page(run_id, status=status, **draft)
 
-    # shortcut: no login rate limit, use a 20+ character random password; add a limiter if the page gets more users
     @app.route("/login", methods=["GET", "POST"])
     def login():
         after = request.args.get("next", "")
         if not re.fullmatch(r"/runs/[\w-]+", after):  # never send someone to another site
             after = ""
-        wrong = False
+        problem, status = "", 200
         if request.method == "POST":
-            if _same(request.form.get("password", ""), password):
+            address = request.remote_addr or ""
+            if store.sign_in_tries(address) > SIGN_IN_TRIES:  # counted first, and the password is not even looked at
+                problem, status = "Too many tries. Wait 15 minutes, then try again.", 429
+            elif _same(request.form.get("password", ""), password):
+                store.forget_sign_ins(address)
                 session.clear()
                 session.update(signed_in=True, csrf=secrets.token_urlsafe(32))
                 return redirect(after or url_for("login"))
-            wrong = True
-        return render_template("login.html", wrong=wrong), 401 if wrong else 200
+            else:
+                problem, status = "That is not the password.", 401
+        return render_template("login.html", problem=problem), status
 
     @app.get("/runs/<run_id>")
     @signed_in
@@ -169,9 +182,28 @@ def create_app(
             open_pr = action == "approve" and "open_pr" in request.form
             taken = store.decide(run_id, Decision(action=action, comment=comment, open_pr=open_pr))
             if taken:
-                resume(run_id)
+                try:
+                    resume(run_id)
+                except Exception as error:  # nobody will post it unless it is approved again
+                    log.warning("Run %s was not carried on: %s", run_id, type(error).__name__)
+                    if action == "approve":  # a rejection stands, and needs nothing posted
+                        # our own errors are safe to show; any other may quote a header, and so the token
+                        store.reopen(run_id, str(error) if isinstance(error, RuntimeError) else type(error).__name__)
+                        return page(run_id, status=502)
         if not taken:
             return page(run_id, "This run has already been decided. Nothing was changed.", 409)
         return redirect(url_for("show", run_id=run_id), 303)
 
+    return app
+
+
+def from_env(env: Mapping[str, str] = os.environ) -> Flask:
+    """The hosted page. An approval is carried on by a GitHub Actions job, not in this process."""
+    if missing := [name for name in HOSTED if not env.get(name, "").strip()]:
+        raise ValueError(f"Set {', '.join(missing)}")
+    url, password, key, repo, token = (env[name].strip() for name in HOSTED)
+    resume = partial(dispatch_resume, repo, token)
+    app = create_app(Store(url), resume, password, key, partial(render_markdown, token=token))
+    # One proxy, the host's, says who is really asking. Behind none, anyone could claim any address.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     return app

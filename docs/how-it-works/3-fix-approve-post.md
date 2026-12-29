@@ -146,7 +146,7 @@ The dots on the trail appear in the order they were tested. The space between tw
 
 **Preview asks GitHub.** The text goes to GitHub's own [Markdown service](https://docs.github.com/en/rest/markdown/markdown), so what you see is what will be posted, and Kulp needs no Markdown library. Nothing is posted, but the draft does leave your machine. If GitHub cannot be reached, the page says so and keeps your text. The page has no script, so Preview is a form button that brings the page back, and Write is a radio button that only CSS reacts to.
 
-The page imports Flask, the run table and that one GitHub call, so it can be deployed without LangGraph or any model library; a test holds it to that. Carrying a run on needs those, which is why `create_app` is handed a `resume` function: `kulp serve` passes one that calls the graph.
+The page imports Flask, the run table and two small GitHub calls, so it can be deployed without LangGraph or any model library; a test holds it to that. Carrying a run on needs those, which is why `create_app` is handed a `resume` function: `kulp serve` passes one that calls the graph.
 
 **This page is what stands between the model's words and your GitHub account**, so:
 
@@ -156,7 +156,7 @@ The page imports Flask, the run table and that one GitHub call, so it can be dep
 - No other site may frame the page, so nobody can trick a click onto Approve.
 - Enter in the form presses **Preview**, a harmless button.
 
-There is no limit on wrong passwords, so the password has to be long.
+One address gets [10 tries in 15 minutes](4-deploy.md#guessing-the-password).
 
 **If carrying on fails** (GitHub down, say), the run goes back to waiting and the page shows why, so Approve can be clicked again. A rejection is never undone. If `kulp serve` is stopped in the middle, run `kulp resume <run-id>`.
 

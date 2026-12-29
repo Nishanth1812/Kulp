@@ -18,6 +18,7 @@ class FakeConnection:
     def __init__(self):
         self.sql, self.params, self.opened, self.closed = "", (), None, 0
         self.rowcount, self.row = 1, None
+        self.asked: list[str] = []
 
     def connect(self, url, **options):
         self.opened = (url, options)
@@ -31,6 +32,7 @@ class FakeConnection:
 
     def execute(self, sql, params=()):
         self.sql, self.params = " ".join(sql.split()), params
+        self.asked.append(self.sql)
         return self
 
     def fetchone(self):
@@ -102,9 +104,26 @@ def test_mark_sets_the_status_and_the_address(db):
     assert db.params == ("posted", "https://x/1", "r")
 
 
-def test_the_table_can_be_created_twice(db):
+def test_the_tables_can_be_created_twice(db):
     Store("u").create_schema()
-    assert db.sql.startswith("CREATE TABLE IF NOT EXISTS kulp_runs")
+    assert [sql.partition(" (")[0] for sql in db.asked] == [
+        "CREATE TABLE IF NOT EXISTS kulp_runs",
+        "CREATE TABLE IF NOT EXISTS kulp_sign_ins",
+    ]
+
+
+def test_a_sign_in_is_counted_in_one_statement(db):
+    db.row = {"tries": 3}
+    assert Store("u").sign_in_tries("203.0.113.9") == 3
+    # one statement, so that guesses sent all at once are still each counted
+    assert len(db.asked) == 1 and "ON CONFLICT (address) DO UPDATE" in db.sql and db.sql.endswith("RETURNING tries")
+    assert "interval '15 minutes'" in db.sql and db.params == ("203.0.113.9",)
+
+
+def test_forgetting_an_address_also_clears_the_old_ones(db):
+    Store("u").forget_sign_ins("203.0.113.9")
+    assert db.sql.startswith("DELETE FROM kulp_sign_ins WHERE address = %s OR since < ")
+    assert db.params == ("203.0.113.9",)
 
 
 def test_a_database_that_cannot_be_reached_is_an_error(monkeypatch):

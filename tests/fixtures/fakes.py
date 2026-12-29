@@ -84,6 +84,14 @@ class MemoryStore:
     def __init__(self):
         self.rows: dict[str, dict] = {}
         self._posting = threading.Lock()
+        self.sign_ins: dict[str, int] = {}
+
+    def sign_in_tries(self, address: str) -> int:
+        self.sign_ins[address] = self.sign_ins.get(address, 0) + 1
+        return self.sign_ins[address]
+
+    def forget_sign_ins(self, address: str) -> None:
+        self.sign_ins.pop(address, None)
 
     def only_one(self, run_id: str):
         return self._posting
