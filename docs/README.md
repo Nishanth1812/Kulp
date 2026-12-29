@@ -2,7 +2,7 @@
 
 Kulp takes a GitHub issue, writes a test that fails for the reported reason, finds the commit that broke it, proposes a fix, and posts to GitHub only after a maintainer approves.
 
-**Built so far:** Phases 1 and 2. `kulp run <issue-url>` turns an issue into a failing test ([how](how-it-works/1-reproduce.md)) and looks for the commit that broke it ([how](how-it-works/2-find-culprit.md)). Phase 3 is under way: the command now [writes a fix, waits for your approval and posts](how-it-works/3-fix-approve-post.md); it has been run end to end on a small test repository.
+**Built so far:** Phases 1 to 3. `kulp run <issue-url>` turns an issue into a failing test ([how](how-it-works/1-reproduce.md)) and looks for the commit that broke it ([how](how-it-works/2-find-culprit.md)). It then [writes a fix, waits for your approval and posts](how-it-works/3-fix-approve-post.md); this has been run end to end on a small test repository.
 
 ## Read in this order
 
