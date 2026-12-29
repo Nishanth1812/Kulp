@@ -274,6 +274,50 @@ def test_a_suspect_is_named_as_one(resumed):
     assert "Suspect, not confirmed" in page and "fedcba987654" in page
 
 
+def unfolded(page):
+    """What is on the page without opening anything."""
+    return re.sub(r"<details>.*?</details>", "", page, flags=re.S)
+
+
+def words(html):
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+def test_the_page_tells_the_story_in_the_order_it_happened(logged_in):
+    page = get(logged_in).get_data(as_text=True)
+    steps = ("A test written from the issue", "Run on the latest code", "Where it started failing", "A fix, and what")
+    assert [page.index(step) for step in steps] == sorted(page.index(step) for step in steps)
+    shown = words(unfolded(page))
+    assert "def test_leap():" in shown and "ValueError: bad date" in shown
+    for wanted in ("eeee1111 Release 1.0 ✓ passes", "dddd2222 Tidy ? no clear answer",
+                   "0123456789ab Rename separate() ✕ fails, broke it", "ffff0000 Newest ✕ fails"):  # fmt: skip
+        assert wanted in shown, wanted
+    for wanted in ("Just before 0123456789ab", "With 0123456789ab undone", "With the fix"):
+        assert wanted in shown, wanted
+
+
+def test_the_picture_of_the_search_has_a_key(logged_in):
+    key = words(re.search(r'<ul class="key".*?</ul>', get(logged_in).get_data(as_text=True), re.S).group())
+    assert key == "passes fails no clear answer the commit that broke it"
+
+
+def test_an_unsure_run_claims_no_culprit_and_shows_no_empty_steps(resumed):
+    store = stored(status="not_sure", reason="the test is flaky", culprit=None, explanation="", fix=None, tested=[],
+                   test_after=None, suite_note="")  # fmt: skip
+    page = words(get(sign_in(client_for(store, resumed))).get_data(as_text=True).split("<textarea")[0])
+    assert "Not sure which commit broke it" in page and "the test is flaky" in page
+    for unwanted in ("Where it started failing", "A fix, and what", "Just before", "undone"):
+        assert unwanted not in page, unwanted
+
+
+def test_a_suspect_is_never_said_to_have_broke_it(resumed):
+    suspect = Culprit(sha="0123456789abcdef", subject="Move things", diff="+x")
+    store = stored(status="not_sure", reason="cannot be undone", culprit=None, suspect=suspect, fix=None)
+    page = words(get(sign_in(client_for(store, resumed))).get_data(as_text=True).split("<textarea")[0])
+    assert "fails, suspect" in page and "broke it, suspect" not in page and "fails, broke it" not in page
+    assert "Just before" not in page and "the suspect" in page
+
+
 def test_code_is_shown_without_ligatures(logged_in):
     assert b"font-variant-ligatures: none" in get(logged_in).data  # or != may be drawn as one sign
 

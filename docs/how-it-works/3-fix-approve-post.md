@@ -133,7 +133,7 @@ flowchart TD
 uv run --env-file .env kulp serve
 ```
 
-[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It opens with the trail of commits Kulp tested, oldest to newest, with the culprit where green turns red. Then come why it broke, the fix, the new test, the [evidence](#the-evidence) and the draft comment to edit, with the checks alongside. The evidence is on the page because you should see everything that will become public before you approve it.
+[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It opens with the answer (which commit broke it, or why that is not known) and the trail of commits Kulp tested, oldest to newest, with a key. Then it goes through what happened in numbered steps: the test written from the issue, what it did on the latest code, the table of commits it was run on with each result, and the fix with what the tests did with it. A short list of results sits alongside, and the draft comment to edit comes last. Everything in the [evidence](#the-evidence) is on the page, because you should see what will become public before you approve it.
 
 The dots on the trail appear in the order they were tested. The space between two of them grows with the number of commits skipped, but slowly (by its logarithm), so a search over thousands still fits.
 

@@ -29,8 +29,9 @@
   a:hover { text-decoration-color: currentColor; text-decoration-thickness: 2px; }
   /* No ligatures: some fonts draw != as one sign, and a reviewer must see what is really there. */
   code, pre, .diff, textarea { font-family: var(--mono); font-variant-ligatures: none; }
-  code { font-size: .86em; } pre code { font-size: inherit; }
+  code { font-size: .86em; }
   p code, li code { padding: .12em .35em; border-radius: 4px; background: var(--panel); }
+  pre code, li pre code { padding: 0; font-size: inherit; background: none; }
   .quiet { color: var(--quiet); }
   .good { color: var(--pass); } .bad { color: var(--fail); }
   .said { white-space: pre-wrap; }
@@ -59,7 +60,13 @@
   .trail a:hover { background: var(--panel); }
   .ends { display: flex; justify-content: space-between; gap: 1.5rem; font-size: .875rem; color: var(--quiet); }
   .ends span:last-child { text-align: right; }
-  .found { margin: 1rem 0 0; }
+  .verdict { margin: 1.5rem 0 .25rem; max-width: none; font-size: 1.15rem; }
+  .key { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; margin: 1rem 0 0; padding: 0; list-style: none; font-size: .875rem; }
+  .key li { display: flex; align-items: center; gap: .45rem; }
+  .key i { width: .8rem; height: .8rem; border: 2px solid var(--pass); border-radius: 50%; }
+  .key .bad { border-color: var(--fail); background: var(--fail); }
+  .key .skip { border: 2px dashed var(--quiet); }
+  .key .culprit { outline: 2px solid var(--fail); outline-offset: 2px; }
   @media (prefers-reduced-motion: no-preference) {
     .trail a { animation: tested .25s both ease-out; }
     @keyframes tested { from { opacity: .25; } }
@@ -68,6 +75,19 @@
   .page { display: grid; gap: 2.5rem 3.5rem; padding-top: 2.5rem; padding-bottom: 5rem; }
   .page > div { min-width: 0; }
   section { margin-bottom: 3rem; }
+  h3 { margin: 1.5rem 0 .4rem; font-size: 1rem; font-weight: 600; }
+  /* The steps are numbered because they happened in this order. */
+  .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+  .steps > li { position: relative; min-width: 0; padding: 0 0 2.75rem 2.75rem; counter-increment: step; }
+  .steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center;
+          width: 1.7rem; height: 1.7rem; border: 1px solid var(--quiet); border-radius: 50%; font-size: .85rem; font-weight: 600; }
+  .steps > li:not(:last-child)::after { content: ""; position: absolute; left: .85rem; top: 2.1rem; bottom: .4rem;
+          border-left: 1px solid var(--rule); }
+  @media (max-width: 40rem) {
+    .steps > li { padding-left: 0; }
+    .steps > li::before { position: static; margin-bottom: .5rem; }
+    .steps > li::after { display: none; }
+  }
   @media (min-width: 62rem) {
     .page { grid-template-columns: minmax(0, 1fr) 18rem; }
     .side { order: 2; } .side > div { position: sticky; top: 1.5rem; }
@@ -92,13 +112,18 @@
   .diff .hunk { background: var(--panel); color: var(--quiet); }
   .proof { border-top: 1px solid var(--rule); }
   .proof details { border-bottom: 1px solid var(--rule); }
+  .error { margin-bottom: 1rem; color: var(--fail); }
+  .steps .checks { margin: 0 0 .75rem; }
   summary { padding: .7rem 0; cursor: pointer; font-weight: 600; }
   summary:hover { text-decoration: underline; text-underline-offset: .18em; }
   details > pre, details > .file, details > .scroll { margin-bottom: 1rem; }
-  .commits { width: 100%; border-collapse: collapse; font-size: .925rem; }
+  .commits { width: 100%; margin-bottom: 1rem; border-collapse: collapse; font-size: .925rem; }
   .commits th { text-align: left; font-weight: 600; color: var(--quiet); }
   .commits th, .commits td { padding: .4rem 1rem .4rem 0; border-top: 1px solid var(--rule); vertical-align: top; }
-  .commits .culprit td { font-weight: 600; }
+  .commits .culprit td { font-weight: 600; background: var(--removed); }
+  .commits td:first-child, .commits th:first-child { padding-left: .5rem; }
+  .commits td:last-child { white-space: nowrap; }
+  .commits td.good { color: var(--pass); } .commits td.bad { color: var(--fail); } .commits td.skip { color: var(--quiet); }
 
   label { font-weight: 600; }
   .check { display: flex; gap: .55rem; align-items: baseline; margin: 1rem 0 0; font-weight: 400; }
