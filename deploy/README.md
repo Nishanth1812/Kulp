@@ -37,7 +37,7 @@ The signal token can push to the target repository, so give it nothing else and 
 ## 4. Review page (Vercel)
 
 1. Import the Kulp repository at [vercel.com](https://vercel.com/new), with `main` as the production branch.
-2. Set the function region near your database.
+2. [vercel.json](../vercel.json) runs the page in Singapore (`sin1`). If your database is elsewhere, change `regions` to the [region](https://vercel.com/docs/regions) nearest it.
 3. Add these as secrets, for **Production only**, so that preview deployments of other branches never hold them:
 
 | Name | Value |
@@ -48,7 +48,7 @@ The signal token can push to the target repository, so give it nothing else and 
 | `KULP_DISPATCH_REPO` | `owner/name` of the target repository |
 | `KULP_DISPATCH_TOKEN` | the signal token |
 
-4. Deploy and note the address. `<address>/login` should show the sign-in page. The other branches' preview deployments fail to start, which is expected.
+4. Deploy and note the address. `<address>/login` should show the sign-in page. `dev` is not deployed; previews of any other branch fail to start, which is expected.
 
 Vercel's free plan is for non-commercial use.
 
