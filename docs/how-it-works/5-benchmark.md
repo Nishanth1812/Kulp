@@ -1,0 +1,63 @@
+# Phase 5: Prove it works
+
+**Goal:** real numbers, including how close a weak model gets to a strong one.
+
+**Built so far:** the collector and checker for KulpBench, the set of known regressions. The baselines, the benchmark runner and the results are still to come.
+
+## What a case is
+
+One merged fix for a regression (something that used to work and then broke). Each case holds:
+
+| Field | Meaning |
+|---|---|
+| `head_sha` | The last commit before the fix. This is the broken code every system starts from. |
+| `fix_sha` | The commit that fixed it. |
+| `culprit_sha` | The commit that broke it: the answer. |
+| `test` | The test the fix added. No system ever sees it. |
+| `as_of` | When the fix's pull request was opened. Comments written from then on are hidden. |
+| `verified_by_hand` | A person has read the culprit's diff and agrees. Only these cases are used. |
+
+## How a candidate becomes a case
+
+[bench/collect.py](../../bench/collect.py) has two steps, and neither asks a model.
+
+```mermaid
+flowchart TD
+    A[find: merged pull requests that say regression] --> B{Closes an issue and touches a test?}
+    B -->|no| X[dropped]
+    B -->|yes| C[build: check out the fix in the sandbox]
+    C --> D{Its new test fails before the fix and passes with it?}
+    D -->|no| R[refused, with the reason]
+    D -->|yes| E[find an older release where it passes, then binary search]
+    E --> F{Culprit confirmed from three sides?}
+    F -->|no| R
+    F -->|yes| G{Does the issue already name the answer?}
+    G -->|yes| R
+    G -->|no| H[kept, waiting for a person to check it]
+```
+
+The search and the confirmation are the same code Kulp uses in [Phase 2](2-find-culprit.md). Only the test differs: the fix's own test, not one Kulp wrote.
+
+Only the tests the fix added or changed are kept from its test file. The others may use things that older commits do not have, which would make the search misread them.
+
+## Keeping the answer out
+
+A case is worth nothing if the issue gives the answer away.
+
+- Comments written or edited after the fix's pull request was opened are never read.
+- A case is refused if the issue names the breaking commit or the fix, by hash or pull request number.
+- Issues already used to tune Kulp (the ones in `evals/`) are left out.
+
+## Running it
+
+```bash
+GITHUB_TOKEN=... uv run python -m bench.collect find candidates.jsonl pallets/click pallets/flask
+uv run python -m bench.collect build candidates.jsonl bench/kulpbench.jsonl
+```
+
+`find` only reads GitHub. `build` needs Docker and no token. Refused candidates go to `bench/kulpbench.rejected.jsonl` with the reason. An outage is not a refusal: nothing is written, and the next run tries that candidate again.
+
+## Limits
+
+- Whether a case is right depends partly on the code being measured, since the same search confirms it. This is why a person checks each one, and why some cases the search failed on are to be labelled by hand.
+- The bug title and body are read as they are today. Edits made after the fix are only caught if they name a commit or pull request.
