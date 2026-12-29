@@ -48,7 +48,7 @@ The signal token can push to the target repository, so give it nothing else and 
 | `KULP_DISPATCH_REPO` | `owner/name` of the target repository |
 | `KULP_DISPATCH_TOKEN` | the signal token |
 
-4. Deploy and note the address. `<address>/login` should show the sign-in page. `dev` is not deployed; previews of any other branch fail to start, which is expected.
+4. Deploy and note the address. `<address>/login` should show the sign-in page. Only `main` is deployed: [vercel.json](../vercel.json) turns preview deployments off.
 
 Vercel's free plan is for non-commercial use.
 

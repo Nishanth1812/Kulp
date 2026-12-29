@@ -66,7 +66,8 @@ def test_the_host_is_told_what_this_is_and_where_to_run_it():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     assert config["framework"] == "flask"  # a stray package.json must not make it a Node project
     assert config["regions"] == ["sin1"]  # beside the database
-    assert config["git"]["deploymentEnabled"] == {"dev": False}  # previews of it would only fail, with no settings
+    # No previews: every branch is off, and a branch that any rule turns on is deployed.
+    assert config["git"]["deploymentEnabled"] == {"**": False, "main": True}
 
 
 def test_a_deploy_from_this_folder_uploads_no_secrets():
