@@ -296,6 +296,10 @@ uv run --env-file .env python -c "from kulp.config import Settings; from kulp.se
 
 **Some projects list test libraries in a new place.** `click` puts them under `[dependency-groups]`, which installing the project does not include. `install` now asks for the groups named `test`, `tests`, `testing` and `dev`.
 
+**Others list them in `requirements` files.** `install` also reads `requirements.txt`, files at the top named like `requirements*test*.txt` or `requirements-dev.txt`, and the test list inside a `requirements/` folder. A file there called `tests.in` is used instead of the pinned `tests.txt` made from it.
+
+**One `dev` tool could sink the whole install.** `attrs` asks for a documentation tool that no longer resolves. If everything together cannot be installed, Kulp asks again for only the project and its test extras and groups.
+
 **The MCP library hides error messages.** A tool that raised an error reached the client as just "Error executing tool run_test". The server now passes the reason on.
 
 **Slow start-up can look like a hang.** On the development machine, starting Python with these libraries has taken anything from a few seconds to over a minute, and the separate-process test from 4 to 40 seconds. Short time limits reported it as stuck; with longer ones it always finished.

@@ -33,8 +33,23 @@ INSTALL_TIMEOUT_S = 900
 GRACE_S = 30  # how much longer a container gives itself than we give it
 MAX_PYPROJECT_BYTES = 1_000_000
 TEST_GROUPS = ("test", "tests", "testing", "dev")
-# A line of a package list that names the checkout itself, and one that pins an exact version.
-OWN_PROJECT = re.compile(r"(-e )?([\w.-]+(\[[^\]]*\])? @ )?(file://)?\.?/src(\[[^\]]*\])?")
+# What to ask for when everything a project lists cannot be installed together, usually over a "dev" tool.
+TEST_EXTRAS = ("test", "tests", "testing")
+# Runs the given command once for each file that lists packages the tests may need. A "name.in" says
+# what is wanted and "name.txt" is pinned from it, so only the first of the two is used.
+REQUIREMENT_FILES = """each_requirements_file() {
+  for f in /src/requirements.txt /src/requirements*test*.txt /src/requirements-dev.txt; do
+    if [ -f "$f" ]; then "$@" "$f"; fi
+  done
+  for name in tests test testing requirements-tests requirements-test; do
+    for f in "/src/requirements/$name.in" "/src/requirements/$name.txt"; do
+      if [ -f "$f" ]; then "$@" "$f"; break; fi
+    done
+  done
+}"""
+# A line of a package list that names the checkout itself (the list is made from inside it, so also
+# "."), and one that pins an exact version.
+OWN_PROJECT = re.compile(r"(-e )?(([\w.-]+(\[[^\]]*\])? @ )?(file://)?\.?/src|\.)(\[[^\]]*\])?")
 PINNED = re.compile(r"[A-Za-z0-9][\w.-]*(\[[\w.,-]+\])?==[\w.+!-]+(\s*;[^\\]*)?")
 PIP = "uv pip install --python /env/bin/python"
 # When each CPython came out, newest first. No 3.14: this uv can only fetch a beta of it.
@@ -163,35 +178,43 @@ def _pyproject(path: Path) -> dict:
     return {}
 
 
-def _group_flags(project: dict) -> str:
+def _group_flags(project: dict, names: tuple[str, ...] = TEST_GROUPS) -> str:
     # Extras are covered by the brackets after /src; dependency groups have to be asked for by name.
     declared = project.get("dependency-groups")
     declared = declared if isinstance(declared, dict) else {}
-    return "".join(f" --group /src/pyproject.toml:{name}" for name in TEST_GROUPS if name in declared)
+    return "".join(f" --group /src/pyproject.toml:{name}" for name in names if name in declared)
 
 
 def _install_script(path: Path) -> str:
+    project = _pyproject(path)
     return f"""set -e
 uv venv /env --python 3.12
-{PIP} -e '/src[{",".join(TEST_GROUPS)}]' pytest{_group_flags(_pyproject(path))}
-for f in /src/requirements*test*.txt /src/requirements-dev.txt; do
-  if [ -f "$f" ]; then {PIP} -r "$f"; fi
-done
+{PIP} -e '/src[{",".join(TEST_GROUPS)}]' pytest{_group_flags(project)} ||
+  {PIP} -e '/src[{",".join(TEST_EXTRAS)}]' pytest{_group_flags(project, TEST_EXTRAS)}
+{REQUIREMENT_FILES}
+install_file() {{ {PIP} -r "$1" || echo "could not install $1"; }}
+each_requirements_file install_file
 """
 
 
-def _list_script(python: str, cap_date: str, groups: str) -> str:
-    """Print the marker given as $1, then every package the project and its tests need."""
+def _list_script(python: str, cap_date: str, groups: str, everything: bool = True) -> str:
+    """Print the marker given as $1, then every package the project and its tests need.
+
+    Without `everything`, only what the project itself and its test extras ask for. It runs from
+    inside the project, where a "-e ." in its files points, and reads none of its `uv` settings.
+    """
+    extras = TEST_GROUPS if everything else TEST_EXTRAS
+    files = f"""{REQUIREMENT_FILES}
+add() {{ echo "-r $1" >> /tmp/wanted.in; }}
+each_requirements_file add
+""" if everything else ""
     return f"""set -e
 uv venv /env --python {python}
-cd /tmp
-printf '%s\\n' '/src[{",".join(TEST_GROUPS)}]' pytest > wanted.in
-for f in /src/requirements*test*.txt /src/requirements-dev.txt; do
-  if [ -f "$f" ]; then echo "-r $f" >> wanted.in; fi
-done
-uv pip compile --python /env/bin/python --exclude-newer {cap_date}{groups} -o pins.txt wanted.in >&2
+cd /src
+printf '%s\\n' '/src[{",".join(extras)}]' pytest > /tmp/wanted.in
+{files}uv pip compile --no-config --python /env/bin/python --exclude-newer {cap_date}{groups} -o /tmp/pins.txt /tmp/wanted.in >&2
 echo "$1"
-cat pins.txt
+cat /tmp/pins.txt
 """
 
 
@@ -277,14 +300,16 @@ def _install_as_of(run: Callable, path: Path, image: str, cap_date: str) -> Inst
     source = (path, "/src")
 
     marker = f"pins-{uuid.uuid4().hex}"
-    script = _list_script(python, cap_date, _group_flags(project))
-    ok, out = _container(run, IMAGE, script, source, None, marker)
-    if not ok:
-        return InstallResult(ok=False, log_tail=out)
-    _, found, listing = out.rpartition(f"{marker}\n")
-    pins = _checked_pins(listing) if found else None
-    if pins is None:
-        return InstallResult(ok=False, log_tail=f"Could not use the package list: {listing[-2000:]}")
+    for everything in (True, False):  # the second only if the first gives no list we can use
+        groups = _group_flags(project, TEST_GROUPS if everything else TEST_EXTRAS)
+        script = _list_script(python, cap_date, groups, everything)
+        ok, out = _container(run, IMAGE, script, source, None, marker)
+        _, found, listing = out.rpartition(f"{marker}\n")
+        pins = _checked_pins(listing) if ok and found else None
+        if pins is not None:
+            break
+    else:
+        return InstallResult(ok=False, log_tail=out if not ok else f"Could not use the package list: {listing[-2000:]}")
 
     # Built from the list alone, without the project, so no commit can leave anything in it.
     environment = f"kulp-env:{env_key(python, pins)[:16]}"

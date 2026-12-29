@@ -69,7 +69,7 @@ flowchart LR
 ```
 
 1. **Python.** The newest one the project allows that was at least 180 days old on the commit's date (`pick_python`).
-2. **List.** `uv pip compile --exclude-newer <date>` writes down every package and its exact version.
+2. **List.** `uv pip compile --exclude-newer <date>` writes down every package and its exact version. It runs from inside the project, so that `-e .` in a requirements file means the project, and ignores the project's own `uv` settings. If that gives no usable list, it is tried once more without `dev` extras and requirements files.
 3. **Environment.** Installing packages is the slow part, so the result is kept as an image named after the list (`env_key`). Commits that need the same packages share it.
 4. **Project.** Added on top, without dependencies.
 
