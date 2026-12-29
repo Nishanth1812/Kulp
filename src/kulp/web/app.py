@@ -139,6 +139,10 @@ def create_app(
             draft["problem"], status = str(error), 502
         return page(run_id, status=status, **draft)
 
+    @app.get("/")
+    def home():
+        return redirect(url_for("login"))
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         after = request.args.get("next", "")
