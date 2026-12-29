@@ -42,7 +42,29 @@ def _show_progress() -> None:
     log.setLevel(logging.INFO)
 
 
+def _summarize(text: str) -> None:
+    """Add to the page GitHub Actions shows for a job. Anyone can read it on a public repository."""
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write(f"{text}\n")
+
+
+def _announce(state: RunState) -> None:
+    """Say that a run is waiting, and where to approve it."""
+    public = os.environ.get("KULP_WEB_URL")
+    link = f"{(public or 'http://127.0.0.1:5000').rstrip('/')}/runs/{state.run_id}"
+    where = "Review it at" if public else "Start the page with `kulp serve`, then open"
+    _show(f"\nWaiting for your approval: run {state.run_id}")
+    _show(f"{where} {link}")
+    unlinked = f"Run `{state.run_id}` is waiting. Set KULP_WEB_URL to get a link to it here."
+    _summarize(f"[Review this run]({link})" if public else unlinked)
+
+
 def _report(state: RunState) -> int:
+    # In a job, the log may be public, and nothing Kulp found is published before someone approves it.
+    if state.status == "awaiting_approval" and os.environ.get("GITHUB_STEP_SUMMARY"):
+        _announce(state)
+        return 0 if state.culprit else 2
     if state.status in ("culprit_found", "not_sure", "awaiting_approval"):
         found = state.culprit
         answer = f"Culprit: {found.sha[:12]} {found.subject}" if found else f"Not sure: {state.reason}"
@@ -57,13 +79,11 @@ def _report(state: RunState) -> int:
         elif state.suite_note:
             _show(f"\n{state.suite_note}")
         if state.status == "awaiting_approval":
-            public = os.environ.get("KULP_WEB_URL")
-            where = "Review it at" if public else "Start the page with `kulp serve`, then open"
-            _show(f"\nWaiting for your approval: run {state.run_id}")
-            _show(f"{where} {(public or 'http://127.0.0.1:5000').rstrip('/')}/runs/{state.run_id}")
+            _announce(state)
         return 0 if found else 2
     if state.status == "not_reproduced":
         _show(f"Could not reproduce: {state.reason}")
+        _summarize("Kulp could not reproduce this, so there is nothing to review. The log says why.")
         return 2
     _show(f"Error: {state.reason}", file=sys.stderr)
     return 1
@@ -111,22 +131,31 @@ def _carry_on(url: str, run_id: str) -> RunState:
         return resume(run_id, deps, saver)
 
 
+def _carry_on_or_reopen(url: str, run_id: str) -> RunState:
+    try:
+        return _carry_on(url, run_id)
+    except Exception as error:
+        store = Store(url)
+        if (row := store.get(run_id)) and row["status"] == "approved":
+            store.reopen(run_id, _readable(error))  # so that Approve can be clicked again, knowing why
+        raise
+
+
 def _resume(run_id: str) -> int:
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):  # in a workflow it arrives from outside
+        raise ValueError("that is not a run id")
     url = _required("DATABASE_URL")
     _show_progress()
-    state = _carry_on(url, run_id)
+    state = _carry_on_or_reopen(url, run_id)
     _show(f"Run {run_id}: {state.status} {state.posted_url}".rstrip())
     return 0
 
 
 def _resume_behind_the_page(url: str, run_id: str) -> None:
     try:
-        _carry_on(url, run_id)
+        _carry_on_or_reopen(url, run_id)
     except Exception as error:
         _fail(error)
-        store = Store(url)
-        if (row := store.get(run_id)) and row["status"] == "approved":
-            store.reopen(run_id, _readable(error))  # so that Approve can be clicked again, knowing why
 
 
 def _serve() -> int:

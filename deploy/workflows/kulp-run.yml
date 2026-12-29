@@ -1,0 +1,49 @@
+# Copy to .github/workflows/ on the default branch of the repository whose issues Kulp should handle.
+name: Kulp run
+
+on:
+  issues:
+    types: [labeled]
+
+# The token GitHub gives this job can only read. This job works on text that anyone may have written.
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  run:
+    if: github.event.label.name == 'kulp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: kulp-issue-${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.KULP_REPO }}
+          ref: v0.4.0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.8.2"
+      - run: uv sync --extra agent --no-dev --frozen
+      - name: Reproduce the issue and find the commit
+        env:
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KULP_WEB_URL: ${{ vars.KULP_WEB_URL }}
+          KULP_PROVIDER: ${{ vars.KULP_PROVIDER }}
+          KULP_MODEL: ${{ vars.KULP_MODEL }}
+          KULP_CONTEXT_CHARS: ${{ vars.KULP_CONTEXT_CHARS }}
+          KULP_ATTEMPTS: ${{ vars.KULP_ATTEMPTS }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ vars.LANGFUSE_BASE_URL }}
+        # 2 means no culprit was named, which is an answer and not a failed job.
+        run: |
+          : "${DATABASE_URL:?add the DATABASE_URL secret}" "${KULP_WEB_URL:?add the KULP_WEB_URL variable}"
+          uv run --no-sync kulp run "$ISSUE_URL" || [ $? -eq 2 ]

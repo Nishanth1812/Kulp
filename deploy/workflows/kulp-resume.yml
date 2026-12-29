@@ -1,0 +1,32 @@
+# Copy to .github/workflows/ on the default branch, next to kulp-run.yml. The review page starts it.
+name: Kulp resume
+
+on:
+  repository_dispatch:
+    types: [kulp-resume]
+
+permissions:
+  contents: read
+
+jobs:
+  resume:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: kulp-run-${{ github.event.client_payload.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.KULP_REPO }}
+          ref: v0.4.0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.8.2"
+      - run: uv sync --extra agent --no-dev --frozen
+      - name: Post what was approved
+        env:
+          RUN_ID: ${{ github.event.client_payload.run_id }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GITHUB_TOKEN: ${{ secrets.KULP_GITHUB_TOKEN }}
+        run: uv run --no-sync kulp resume "$RUN_ID"

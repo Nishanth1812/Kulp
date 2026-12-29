@@ -13,12 +13,14 @@ from kulp.sandbox.client import SandboxError
 from tests.fixtures.fakes import MemoryStore
 
 URL = "https://github.com/o/r/issues/7"
+RUN = "95ebc7e0a7d6424a96bf6c3680d689fe"
 
 
 @pytest.fixture(autouse=True)
 def ready(monkeypatch):
     """Settings in place, and no sandbox server or run behind the command."""
     names = ("KULP_WORKDIR", "KULP_CONTEXT_CHARS", "KULP_ATTEMPTS", "GITHUB_TOKEN", "DATABASE_URL", "KULP_WEB_URL")
+    names += ("GITHUB_STEP_SUMMARY",)  # set in CI, where these tests also run
     for name in names:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("KULP_PROVIDER", "groq")
@@ -211,8 +213,10 @@ def test_a_run_with_no_fix_says_why(monkeypatch, capsys):
     assert note in out and "Fix (" not in out and "approval" not in out
 
 
-def resumed(monkeypatch, state=None, fails=None):
+def resumed(monkeypatch, state=None, fails=None, memory=None):
     database(monkeypatch)
+    memory = memory or MemoryStore()
+    monkeypatch.setattr(cli, "Store", lambda url: memory)
     monkeypatch.setenv("DATABASE_URL", "postgres://user:secret@host/db")
     calls = []
 
@@ -228,32 +232,89 @@ def resumed(monkeypatch, state=None, fails=None):
 
 @pytest.mark.parametrize(
     "status,url,said",
-    [("approved", "", "Run r: approved"), ("posted", "https://x/1", "Run r: posted https://x/1")],
+    [("approved", "", f"Run {RUN}: approved"), ("posted", "https://x/1", f"Run {RUN}: posted https://x/1")],
 )
 def test_resume_needs_only_the_database(monkeypatch, capsys, status, url, said):
     calls = resumed(monkeypatch, RunState(run_id="r", issue_url=URL, status=status, posted_url=url))
     monkeypatch.delenv("KULP_PROVIDER")
-    assert cli.main(["resume", "r"]) == 0
+    assert cli.main(["resume", RUN]) == 0
     assert said in capsys.readouterr().out
     run_id, deps, checkpointer = calls[0]
-    assert run_id == "r" and deps.store is not None and deps.sandbox is None and checkpointer is not None
+    assert run_id == RUN and deps.store is not None and deps.sandbox is None and checkpointer is not None
     assert deps.github and deps.default_branch and deps.changed_files and deps.attach and deps.pull_request_url
+
+
+@pytest.mark.parametrize("run_id", ["r", "", "x" * 32, "a" * 31, "a" * 33, "A" * 32, RUN + "\n"])
+def test_resume_takes_only_a_run_id(monkeypatch, capsys, run_id):
+    calls = resumed(monkeypatch)  # the id arrives from outside when a workflow runs this
+    assert cli.main(["resume", run_id]) == 1
+    assert "not a run id" in capsys.readouterr().err and calls == []
+
+
+@pytest.mark.parametrize("action,after", [("approve", "awaiting_approval"), ("reject", "rejected")])
+def test_a_resume_that_fails_can_be_approved_again(monkeypatch, capsys, action, after):
+    memory = MemoryStore()
+    resumed(monkeypatch, fails="GitHub is down at postgres://user:secret@host/db", memory=memory)
+    memory.publish(RUN, {})
+    memory.decide(RUN, Decision(action=action, comment="c"))
+    assert cli.main(["resume", RUN]) == 1
+    err, problem = capsys.readouterr().err, memory.get(RUN)["payload"].get("problem", "")
+    assert "GitHub is down" in err and "secret" not in err + problem
+    assert memory.get(RUN)["status"] == after and ("GitHub is down" in problem) is (action == "approve")
+
+
+def waiting(monkeypatch, tmp_path, **fields):
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier step\n", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    answers(monkeypatch, head_sha="abc123", test=TEST, **fields)
+    return summary
+
+
+SECRETIVE = {"status": "awaiting_approval", "explanation": "because of X", "suite_note": "the tests pass"}
+
+
+def test_in_a_job_only_the_link_to_the_review_is_shown(monkeypatch, capsys, tmp_path):
+    fix = Fix(files={}, diff="+the fix", source="model")
+    summary = waiting(monkeypatch, tmp_path, fix=fix, **SECRETIVE)
+    monkeypatch.setenv("KULP_WEB_URL", "https://kulp.example/")
+    cli.main(["run", URL])
+    link = "[Review this run](https://kulp.example/runs/r)"
+    assert summary.read_text(encoding="utf-8") == f"earlier step\n{link}\n"
+    out = capsys.readouterr().out  # a public repository's job log is public, and nothing is published yet
+    assert "https://kulp.example/runs/r" in out
+    assert not any(text in out for text in ("boom()", "because of X", "the fix"))
+
+
+def test_in_a_job_without_a_web_address_the_run_is_still_named(monkeypatch, tmp_path):
+    summary = waiting(monkeypatch, tmp_path, status="awaiting_approval")
+    cli.main(["run", URL])
+    said = summary.read_text(encoding="utf-8")
+    assert "Run `r`" in said and "KULP_WEB_URL" in said and "127.0.0.1" not in said
+
+
+def test_in_a_job_with_nothing_to_review_the_summary_says_so(monkeypatch, capsys, tmp_path):
+    summary = waiting(monkeypatch, tmp_path, status="not_reproduced", reason="<b>from the issue</b>")
+    assert cli.main(["run", URL]) == 2
+    said = summary.read_text(encoding="utf-8")
+    assert "nothing to review" in said and "from the issue" not in said
+    assert "from the issue" in capsys.readouterr().out
 
 
 def test_resume_of_an_unapproved_run_exits_1(monkeypatch, capsys):
     resumed(monkeypatch, fails="run r is not approved yet")
-    assert cli.main(["resume", "r"]) == 1
+    assert cli.main(["resume", RUN]) == 1
     assert "not approved" in capsys.readouterr().err
 
 
 def test_resume_without_an_address_says_so(monkeypatch, capsys):
     calls = resumed(monkeypatch)
     monkeypatch.delenv("DATABASE_URL")
-    assert cli.main(["resume", "r"]) == 1
+    assert cli.main(["resume", RUN]) == 1
     assert "DATABASE_URL is not set" in capsys.readouterr().err and calls == []
 
 
-@pytest.mark.parametrize("command", [["resume", "r"], ["run", URL]])
+@pytest.mark.parametrize("command", [["resume", RUN], ["run", URL]])
 def test_no_command_prints_the_database_address(monkeypatch, capsys, command):
     url = "postgres://user:secret@host/db"
     resumed(monkeypatch, fails=f"bad {url}")
@@ -342,7 +403,7 @@ def test_the_review_link_uses_the_public_address(monkeypatch, capsys):
 def test_posting_starts_githubs_server_with_the_token(monkeypatch):
     calls = resumed(monkeypatch, RunState(run_id="r", issue_url=URL, status="posted"))
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
-    cli.main(["resume", "r"])
+    cli.main(["resume", RUN])
     monkeypatch.setattr(cli.github_mcp, "server_process", lambda token: f"server with {token}")
     monkeypatch.setattr(cli.github_mcp, "GitHub", lambda target: target)
     assert calls[0][1].github() == "server with tok"
@@ -350,6 +411,6 @@ def test_posting_starts_githubs_server_with_the_token(monkeypatch):
 
 def test_resume_without_a_token_fails_only_when_it_comes_to_posting(monkeypatch):
     calls = resumed(monkeypatch, RunState(run_id="r", issue_url=URL, status="rejected"))
-    assert cli.main(["resume", "r"]) == 0  # a rejected run posts nothing
+    assert cli.main(["resume", RUN]) == 0  # a rejected run posts nothing
     with pytest.raises(ValueError, match="GITHUB_TOKEN"):
         calls[0][1].github()
