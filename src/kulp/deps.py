@@ -16,6 +16,8 @@ class Deps:
     settings: Settings
     fetch_issue: Callable
     store: Store | None = None  # without one there is nobody to ask, and a run ends with its answer
-    github: Callable | None = None  # opens a GitHub client; only posting needs it and the two below
+    github: Callable | None = None  # opens a GitHub client; only posting needs it and those below
     default_branch: Callable | None = None
     changed_files: Callable | None = None
+    pull_request_url: Callable | None = None
+    attach: Callable | None = None

@@ -15,7 +15,7 @@ from kulp.graph import open_checkpointer, resume, run
 from kulp.models import RunState
 from kulp.sandbox.client import Sandbox, server_process
 from kulp.services import github_mcp
-from kulp.services.github import changed_files, default_branch, fetch_issue, parse_issue_url
+from kulp.services.github import attach, changed_files, default_branch, fetch_issue, parse_issue_url, pull_request_url
 from kulp.services.llm import make_llm
 from kulp.services.store import Store
 from kulp.web.app import create_app
@@ -96,6 +96,8 @@ def _carry_on(url: str, run_id: str) -> RunState:
         github=lambda: github_mcp.GitHub(github_mcp.server_process(token)),  # in Docker, started only to post
         default_branch=partial(default_branch, token=token),
         changed_files=partial(changed_files, token=token),
+        pull_request_url=partial(pull_request_url, token=token),
+        attach=partial(attach, token=token),
     )  # fmt: skip
     with open_checkpointer(url) as saver:
         return resume(run_id, deps, saver)

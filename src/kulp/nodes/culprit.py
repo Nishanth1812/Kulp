@@ -33,6 +33,17 @@ def _search(state: RunState, evaluate: Callable, skips: list[str]) -> tuple[str,
     return (good, found.culprit, "") if ok else ("", found.culprit if suspect else "", why)
 
 
+def _recorded(evaluate: Callable, tested: dict[str, str]) -> Callable:
+    """`evaluate`, with every answer kept, so that a maintainer can check the search."""
+
+    def recorded(sha: str, cap_date: str | None = None) -> str:
+        verdict = evaluate(sha, cap_date)
+        tested["undone" if cap_date else sha] = verdict  # that commit exists only in this checkout
+        return verdict
+
+    return recorded
+
+
 def _describe(repo_dir: str, sha: str) -> Culprit:
     return Culprit(sha=sha, subject=subject(repo_dir, sha), diff=diff(repo_dir, sha))
 
@@ -44,10 +55,11 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
     for number, (test, head_run) in enumerate(pairs, start=1):
         log.info("Searching for the commit with test %d of %d", number, len(state.candidates))
         skips: list[str] = []
+        tested: dict[str, str] = {}
         candidate = state.model_copy(update={"test": test, "head_run": head_run})
         suspect = None
         try:
-            good, sha, reason = _search(state, make_evaluator(deps, candidate, skips), skips)
+            good, sha, reason = _search(state, _recorded(make_evaluator(deps, candidate, skips), tested), skips)
             if sha and not reason and state.doubted:  # the answer would contradict the reporter
                 reason = f"the test also fails on version {state.report.worked_in}, which the reporter says works"
             if sha and not reason:
@@ -55,6 +67,7 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
                     "status": "culprit_found",
                     "reason": "the test fails at this commit, passes just before it and passes with it undone",
                     "culprit": _describe(state.repo_dir, sha), "good_sha": good, "test": test, "head_run": head_run,
+                    "tested": tested,
                 }  # fmt: skip
             suspect = _describe(state.repo_dir, sha) if sha else None
         except Exception as error:  # the bug is already reproduced; a crash here must not lose that
@@ -67,5 +80,7 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
             reason += f" ({len(unread)} of the commits tried could not be checked out: {unread[-1].partition(': ')[2]})"
         first_reason = first_reason or reason
         if suspect and not unconfirmed:  # it got furthest, so its reason and test are the ones to show
-            unconfirmed = {"suspect": suspect, "reason": reason, "test": test, "head_run": head_run}
+            unconfirmed = {
+                "suspect": suspect, "reason": reason, "test": test, "head_run": head_run, "tested": tested,
+            }  # fmt: skip
     return {"status": "not_sure", "reason": first_reason, **unconfirmed}

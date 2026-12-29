@@ -171,6 +171,8 @@ def test_full_path_finds_culprit(history, flushed, fix_step):
     assert (state.status, state.good_sha) == ("culprit_found", shas[1])
     assert (state.culprit.sha, state.culprit.subject) == (shas[2], "change 2")
     assert "+broken" in state.culprit.diff
+    assert state.model == "m (groq)"
+    assert state.tested == {shas[3]: "bad", shas[1]: "good", shas[2]: "bad", "undone": "good"}
     assert deps.llm.calls == 1 and fix_step == [shas[2]] and state.explanation == "why"
 
 

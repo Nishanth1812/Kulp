@@ -110,6 +110,8 @@ class RunState(BaseModel):
     candidate_runs: list[RunResult] = []  # how each of them failed on HEAD
     doubted: bool = False  # the tests also fail on the release the reporter says works
     good_sha: str = ""  # a commit where the test passes
+    model: str = ""  # which model answered, and whose
+    tested: dict[str, str] = {}  # commit -> what the test showed there; "undone" is HEAD without the culprit
     culprit: Culprit | None = None
     suspect: Culprit | None = None  # found by the search but not confirmed
     explanation: str = ""  # why the culprit causes the bug, with the places it changed

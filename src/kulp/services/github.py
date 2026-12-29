@@ -1,4 +1,4 @@
-"""Read a GitHub issue over the REST API."""
+"""GitHub's REST API: reading, and the one write its MCP server has no tool for."""
 
 import json
 import re
@@ -36,11 +36,9 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_Redirects)
 
 
-def _get_json(path: str, token: str | None):
-    request = urllib.request.Request(
-        f"{API}{path}?per_page=100",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "kulp"},
-    )
+def _send(path: str, token: str | None, request: urllib.request.Request):
+    request.add_header("Accept", "application/vnd.github+json")
+    request.add_header("User-Agent", "kulp")
     if token:
         # Unredirected, so urllib never copies the token to another address by itself.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
@@ -49,6 +47,16 @@ def _get_json(path: str, token: str | None):
             return json.load(response)
     except OSError as error:  # covers HTTP errors, no network and timeouts
         raise RuntimeError(f"GitHub request {path} failed: {error}") from error
+
+
+def _get_json(path: str, token: str | None):
+    more = "&" if "?" in path else "?"
+    return _send(path, token, urllib.request.Request(f"{API}{path}{more}per_page=100"))
+
+
+def _put_json(path: str, token: str | None, body: dict):
+    data, headers = json.dumps(body).encode(), {"Content-Type": "application/json"}
+    return _send(path, token, urllib.request.Request(f"{API}{path}", data, headers, method="PUT"))
 
 
 def fetch_issue(
@@ -94,3 +102,19 @@ def changed_files(
     if found["status"] not in ("ahead", "identical") or len(files) >= 300:
         return None
     return [name for file in files for name in (file["filename"], file.get("previous_filename")) if name]
+
+
+def pull_request_url(repo: str, branch: str, token: str | None = None, get: Callable = _get_json) -> str:
+    """The address of the pull request opened from this branch of `repo`."""
+    head = f"{repo.partition('/')[0]}:{branch}"
+    if found := get(f"/repos/{repo}/pulls?state=all&head={quote(head)}", token):
+        return found[0]["html_url"]
+    raise RuntimeError(f"GitHub shows no pull request from branch {branch}")
+
+
+def attach(repo: str, number: int, name: str, body: str, token: str | None = None, send: Callable = _put_json) -> None:
+    """Attach a Markdown document to a pull request. The same name again replaces it, so a retry adds no second one.
+
+    The address is in public preview, so the caller must be ready for it to fail.
+    """
+    send(f"/repos/{repo}/pulls/{number}/artifacts/{quote(name)}", token, {"body": body})

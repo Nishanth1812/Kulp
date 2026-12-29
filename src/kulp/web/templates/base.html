@@ -5,36 +5,69 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Kulp{% endblock %}</title>
 <style>
-  :root { color-scheme: light dark; --bg: #fff; --ink: #1f2328; --muted: #59636e; --rule: #d1d9e0;
-          --panel: #f6f8fa; --added: #d7f5dd; --removed: #ffe2df; --go: #0a58ca; }
+  :root { color-scheme: light dark; --bg: #fff; --ink: #1f2328; --muted: #59636e; --rule: #d1d9e0; --panel: #f6f8fa;
+          --link: #0969da; --good: #1a7f37; --bad: #cf222e; --wait: #9a6700; --go: #1f7f3a;
+          --added: #dafbe1; --added-n: #aceebb; --removed: #ffebe9; --removed-n: #ffcecb; --hunk: #ddf4ff; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #15191e; --ink: #e8eaed; --muted: #a3acb7; --rule: #3a424c;
-            --panel: #1e242b; --added: #173d26; --removed: #4d2124; --go: #7db3ff; }
+    :root { --bg: #0d1117; --ink: #f0f6fc; --muted: #9198a1; --rule: #3d444d; --panel: #151b23;
+            --link: #4493f8; --good: #3fb950; --bad: #f85149; --wait: #d29922; --go: #238636;
+            --added: #12261e; --added-n: #1c4428; --removed: #25171c; --removed-n: #542426; --hunk: #121d2f; }
   }
-  body { margin: 0 auto; max-width: 62rem; padding: 1.5rem 1rem 4rem; background: var(--bg); color: var(--ink);
-         font: 1rem/1.55 system-ui, sans-serif; overflow-wrap: break-word; }
-  h1 { font-size: 1.6rem; line-height: 1.25; } h2 { font-size: 1.15rem; margin-top: 2.25rem; }
-  p, h1, h2 { max-width: 46rem; }
-  a { color: var(--go); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: .9375rem/1.55 system-ui, sans-serif;
+         overflow-wrap: break-word; }
+  header { padding: .8rem 1rem; background: var(--panel); border-bottom: 1px solid var(--rule); }
+  header strong { margin-right: .75rem; }
+  main { margin: 0 auto; max-width: 64rem; padding: 1.5rem 1rem 4rem; }
+  h1 { margin: 0 0 .6rem; font-size: 1.65rem; font-weight: 500; line-height: 1.25; }
+  h2 { margin: 2rem 0 .6rem; font-size: 1.15rem; }
+  a { color: var(--link); }
+  code, pre, .diff, textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  code { font-size: .87em; padding: .15em .35em; border-radius: 6px; background: var(--panel); }
   .quiet { color: var(--muted); }
   .said { white-space: pre-wrap; }
-  .alert { border-left: 4px solid var(--go); padding-left: .75rem; font-weight: 600; }
-  pre { background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: .75rem;
-        overflow-x: auto; font: .85rem/1.45 ui-monospace, Consolas, monospace; }
-  .diff span { display: block; min-width: max-content; }
-  .diff .add { background: var(--added); } .diff .del { background: var(--removed); }
-  summary { cursor: pointer; }
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin: 0; padding-bottom: 1rem;
+            border-bottom: 1px solid var(--rule); }
+  .pill { padding: .25rem .8rem; border-radius: 2rem; color: #fff; font-weight: 600; background: #59636e; }
+  .pill.wait { background: #9a6700; } .pill.good { background: #1a7f37; } .pill.bad { background: #cf222e; }
+  .alert { padding: .75rem 1rem; border: 1px solid var(--bad); border-radius: 6px; }
+  .box { margin: 0 0 1rem; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+  .box > .top { padding: .55rem 1rem; background: var(--panel); border-bottom: 1px solid var(--rule); font-weight: 600; }
+  .box > .in { padding: .25rem 1rem; }
+  .box pre { margin: 0; border: 0; border-radius: 0; }
+  .checks { list-style: none; margin: 0; padding: 0; }
+  .checks li { display: flex; gap: .7rem; padding: .6rem 1rem; }
+  .checks li + li { border-top: 1px solid var(--rule); }
+  .mark { flex: none; font-weight: 700; } .mark.good { color: var(--good); } .mark.bad { color: var(--bad); }
+  .mark.wait { color: var(--wait); }
+  .checks > li > div { min-width: 0; }
+  pre { margin: .75rem 0; padding: .75rem 1rem; overflow-x: auto; font-size: .8rem; line-height: 1.5;
+        background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; }
+  pre code { padding: 0; background: none; font-size: inherit; }
+  .scroll { overflow-x: auto; }
+  .diff { width: 100%; border-collapse: collapse; font-size: .8rem; line-height: 1.55; }
+  .diff td { padding: 0 .75rem; white-space: pre; }
+  .diff .n { width: 1%; min-width: 2.75rem; padding: 0 .5rem; text-align: right; color: var(--muted); user-select: none; }
+  .diff .add { background: var(--added); } .diff .add .n { background: var(--added-n); color: var(--ink); }
+  .diff .del { background: var(--removed); } .diff .del .n { background: var(--removed-n); color: var(--ink); }
+  .diff .hunk { background: var(--hunk); color: var(--muted); }
+  summary { padding: .55rem 0; cursor: pointer; color: var(--link); }
   label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
   .check { font-weight: 400; }
-  textarea, input[type=password] { box-sizing: border-box; width: 100%; max-width: 46rem; padding: .6rem;
-        background: var(--bg); color: var(--ink); border: 1px solid var(--muted); border-radius: 4px; font: inherit; }
-  button { margin: 1rem .5rem 0 0; padding: .55rem 1.1rem; font: inherit; border-radius: 4px; cursor: pointer;
-        background: var(--panel); color: var(--ink); border: 1px solid var(--muted); }
-  button.go { background: var(--go); border-color: var(--go); color: var(--bg); font-weight: 600; }
-  :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+  textarea, input[type=password] { display: block; width: 100%; padding: .6rem .75rem; background: var(--bg);
+        color: var(--ink); border: 1px solid var(--muted); border-radius: 6px; font-size: .85rem; line-height: 1.5; }
+  input[type=password] { max-width: 24rem; font-size: 1rem; }
+  .top label { margin: 0; }
+  .buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+  button { padding: .45rem 1rem; font: inherit; font-weight: 600; border-radius: 6px; cursor: pointer;
+        background: var(--panel); color: var(--ink); border: 1px solid var(--rule); }
+  button.go { background: var(--go); border-color: var(--go); color: #fff; }
+  button.no { color: var(--bad); }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 </style>
 </head>
 <body>
+<header><strong>Kulp</strong>{% block where %}{% endblock %}</header>
 <main>{% block body %}{% endblock %}</main>
 </body>
 </html>

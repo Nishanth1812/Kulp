@@ -2,6 +2,7 @@
 
 import logging
 import re
+from collections.abc import Callable
 
 from kulp.deps import Deps
 from kulp.models import COMMENT_LIMIT, RunState
@@ -13,6 +14,10 @@ log = logging.getLogger(__name__)
 CODE_SPAN = re.compile(r"(?<![\\`])(`[^`\n]+`)(?!`)")
 # A mention notifies a real person. After a letter or digit it is an email address instead.
 MENTION = re.compile(r"\\*(?<![A-Za-z0-9_])(@[A-Za-z0-9](?:[A-Za-z0-9_-]|/(?=[A-Za-z0-9]))*)")
+# Test output can hold these, and GitHub refuses some of them.
+UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
+EVIDENCE = "Kulp evidence"  # the artifact's name; publishing it again replaces it
+VERDICTS = {"good": "✅ passes", "bad": "❌ fails", "skip": "❔ no clear answer"}
 
 
 def safe_markdown(text: str) -> str:
@@ -25,10 +30,67 @@ def safe_markdown(text: str) -> str:
 
 
 def _fenced(code: str, language: str) -> str:
-    code = code.replace("\r\n", "\n").rstrip()
+    code = UNPRINTABLE.sub("", code.replace("\r\n", "\n")).rstrip()
     longest = max((len(run) for run in re.findall(r"`+", code)), default=0)
     fence = "`" * max(3, longest + 1)  # longer than any run inside, so nothing inside can close it
     return f"{fence}{language}\n{code}\n{fence}"
+
+
+def _table(heads: tuple[str, str], rows: list[tuple[str, str]]) -> str:
+    return "\n".join(f"| {left} | {right} |" for left, right in [heads, ("---", "---"), *rows])
+
+
+def _folded(title: str, content: str) -> str:
+    return f"<details>\n<summary>{title}</summary>\n\n{content}\n\n</details>"
+
+
+def _checks(state: RunState) -> str:
+    """What running the code showed. Nothing here is a model's opinion."""
+    rows = []
+    if state.head_run:
+        how = f" with `{state.head_run.exception_type}`" if state.head_run.exception_type else ""
+        rows.append((f"New test on `{state.head_sha[:12]}`", f"❌ fails{how}"))
+    if state.fix:
+        rows.append(("New test with the fix", "✅ passes"))
+        if state.suite_note:
+            note = safe_markdown(" ".join(state.suite_note.split())).replace("|", "\\|")
+            rows.append(("The project's own tests", f"✅ {note[0].upper()}{note[1:]}"))
+    return _table(("Check", "Result"), rows) if rows else ""
+
+
+def _authorship(state: RunState) -> str:
+    """Who wrote what, or "" if no model wrote any of it."""
+    parts = ["The explanation"] if state.explanation else []
+    if state.fix and state.fix.source == "model":
+        parts.append("the fix" if parts else "The fix")
+    if not parts:
+        return ""
+    name = f" (`{state.model}`)" if state.model else ""
+    return f"{' and '.join(parts)} {'were' if len(parts) > 1 else 'was'} written by a model{name}, so read with care."
+
+
+def render_evidence(state: RunState) -> str:
+    """What was run and what came out, for whoever has to trust the pull request."""
+    issue = f"[issue #{state.report.issue_number}]({state.issue_url})"
+    parts = [
+        f"## Evidence for the fix to {issue}",
+        "The results below come from running the code in a sandbox, not from a model.",
+        _authorship(state),
+        _checks(state),
+    ]
+    if state.tested:
+        undone = f"`{state.head_sha[:12]}` with {state.culprit.sha[:12]} undone" if state.culprit else "undone"
+        rows = [(undone if sha == "undone" else sha, VERDICTS[verdict]) for sha, verdict in state.tested.items()]
+        parts += [
+            "### Commits tested",
+            "The new test was run on each of these to find the commit that broke it.",
+            _table(("Commit", "New test"), rows),
+        ]
+    runs = [(f"Before the fix, on {state.head_sha[:12]}", state.head_run), ("With the fix", state.test_after)]
+    shown = [_folded(title, _fenced(run.log_tail, "text")) for title, run in runs if run and run.log_tail]
+    parts += ["### Test output", *shown] if shown else []
+    parts += ["### This run", f"- Kulp run: `{state.run_id}`\n- Code tested: {state.head_sha}"]
+    return "\n\n".join(filter(None, parts))[:COMMENT_LIMIT]
 
 
 def render_comment(state: RunState) -> str:
@@ -37,17 +99,17 @@ def render_comment(state: RunState) -> str:
         found = f"Commit {state.culprit.sha[:12]} ({safe_markdown(state.culprit.subject)}) broke this."
     else:
         found = f"Could not say which commit broke this: {safe_markdown(state.reason)}"
-    parts = [found, safe_markdown(state.explanation)]
+    parts = ["### Cause", found, safe_markdown(state.explanation), _checks(state)]
     if state.test:
-        parts += [f"A test for this, run on `{state.head_sha[:12]}`:", _fenced(state.test.code, "python")]
+        parts.append(_folded("The test that shows the bug", _fenced(state.test.code, "python")))
     if state.fix:
         undone = state.fix.source == "revert"
         lead = f"Undoing commit {state.culprit.sha[:12]}" if undone else "This change"
-        note = safe_markdown(state.suite_note)
-        change = [f"{lead} makes the test pass:", _fenced(state.fix.diff, "diff"), note]
-        if len("\n\n".join(parts + change)) > COMMENT_LIMIT:
-            change = [f"{lead} makes the test pass. It is too long to show here.", note]
+        change = ["### Proposed fix", f"{lead} makes the test pass:", _fenced(state.fix.diff, "diff")]
+        if len("\n\n".join(parts + change)) > COMMENT_LIMIT - 1000:  # room for the last line
+            change = ["### Proposed fix", f"{lead} makes the test pass. It is too long to show here."]
         parts += change
+    parts.append(_authorship(state))
     return "\n\n".join(filter(None, parts))[:COMMENT_LIMIT]
 
 
@@ -70,28 +132,39 @@ def _pull_request(state: RunState, deps: Deps, github) -> list[str]:
     except GitHubError as error:
         if "already exists" not in str(error):  # an earlier try got this far and no further
             raise
-        return [f"A draft pull request is already open from branch `{branch}`."]
+        url = deps.pull_request_url(repo, branch)
+    _attach_evidence(state, deps, github, int(url.rpartition("/")[2]))
     return [f"Draft pull request: {url}"]
 
 
-def _comment_once(state: RunState, deps: Deps, github) -> str:
-    """The address of this run's comment, posting it only if it is not there."""
-    repo, number = state.report.repo, state.report.issue_number
+def _attach_evidence(state: RunState, deps: Deps, github, number: int) -> None:
+    text = render_evidence(state)
+    try:
+        deps.attach(state.report.repo, number, EVIDENCE, text)
+    except RuntimeError as error:  # a preview feature, which this token or repository may not have
+        log.warning("The evidence goes in a comment, because it could not be attached: %s", error)
+        _comment_once(state, github, number, lambda: text)
+
+
+def _comment_once(state: RunState, github, number: int, write: Callable[[], str]) -> str:
+    """The address of this run's comment on `number`. `write` is asked for the text only if it is not there yet."""
     marker = f"<!-- kulp-run:{state.run_id} -->"  # invisible on GitHub; how a retry knows it already posted
-    for comment in github.comments(repo, number):
+    for comment in github.comments(state.report.repo, number):
         if marker in comment.get("body", ""):
             return comment["html_url"]
-    parts = [state.decision.comment]
-    if state.decision.open_pr and state.fix:
-        parts += _pull_request(state, deps, github)
-    return github.comment(repo, number, "\n\n".join([*parts, marker]))
+    return github.comment(state.report.repo, number, f"{write()}\n\n{marker}")
 
 
 def post(state: RunState, deps: Deps) -> dict:
     if not state.decision or state.decision.action != "approve":
         return {"status": "rejected"}
     with deps.store.only_one(state.run_id), deps.github() as github:  # two resumes must not both post
-        url = _comment_once(state, deps, github)
+
+        def write() -> str:
+            wanted = state.decision.open_pr and state.fix
+            return "\n\n".join([state.decision.comment, *(_pull_request(state, deps, github) if wanted else [])])
+
+        url = _comment_once(state, github, state.report.issue_number, write)
     deps.store.mark(state.run_id, "posted", url)
     log.info("Posted: %s", url)
     return {"status": "posted", "posted_url": url}

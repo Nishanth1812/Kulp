@@ -96,7 +96,7 @@ Details that matter on a free host:
 - Postgres refuses a NUL character or half a surrogate pair, and test output can hold both, so they are cleaned on the way in.
 - A saved run is read back only into Kulp's own types. Anything else in the database stays plain data.
 
-**Not yet tried on a real database.** The tests use a stand-in connection, so the SQL itself is first run in the checks at the end of this phase.
+The unit tests use a stand-in connection. The SQL itself was run against Postgres 17 in the [acceptance run](#the-acceptance-run).
 
 ## Waiting for approval
 
@@ -133,7 +133,7 @@ flowchart TD
 uv run --env-file .env kulp serve
 ```
 
-[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It shows the culprit and its diff, the explanation, the fix and what the project's tests said, the new test before and after, and the draft comment to edit.
+[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It is laid out like a GitHub pull request: the checks first, then the culprit and its diff, the explanation, the fix, the new test, the [evidence](#the-evidence) and the draft comment to edit. The evidence is on the page because you should see everything that will become public before you approve it.
 
 | Button | Does |
 |---|---|
@@ -153,7 +153,7 @@ The page imports Flask and the run table only, so it can be deployed without Lan
 
 There is no limit on wrong passwords, so the password has to be long.
 
-**If carrying on fails** (GitHub down, say), the run goes back to waiting so Approve can be clicked again. A rejection is never undone. If `kulp serve` is stopped in the middle, run `kulp resume <run-id>`.
+**If carrying on fails** (GitHub down, say), the run goes back to waiting and the page shows why, so Approve can be clicked again. A rejection is never undone. If `kulp serve` is stopped in the middle, run `kulp resume <run-id>`.
 
 ## Talking to GitHub
 
@@ -169,12 +169,12 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 | `push_files` | `push_files` |
 | `open_draft_pr` | `create_pull_request`, always as a draft |
 
-- **The token** is passed in the server's environment, never in its arguments, which other programs can read. Use a fine-grained token for the one repository, with Contents, Issues and Pull requests set to read and write.
+- **The token** is passed in the server's environment, never in its arguments, which other programs can read. Use a fine-grained token for the one repository, with Contents, Issues and Pull requests set to read and write. A classic token needs the whole `repo` scope, which reaches every repository you have; with less, the server hides the tools that write.
 - **Comments are read a page at a time** until a short page: GitHub gives 30 unless asked, and 100 at most. A missed comment would mean posting twice.
 - **A branch that is already there is not an error**, because an earlier, half-finished attempt made it.
 - **The tests use a fake server** with the real one's reply shapes. The real image's argument names are saved in [a fixture](../../tests/fixtures/github_mcp_tools.json), and a test fails if Kulp sends one that is not there. To move to a newer image, list its tools again and update both.
 
-Checked against the real image with a made-up token: it starts, offers these five tools, and GitHub's refusal comes back as an error. **No call has yet succeeded against GitHub.**
+- **Replies come in two shapes.** A client with a current protocol gets `{"comments": [...]}` and `html_url`; an older one gets a bare list and `url`. The fake server first copied the wrong one, so every test passed and every real post failed.
 
 ## Posting
 
@@ -184,7 +184,21 @@ Checked against the real image with a made-up token: it starts, offers these fiv
 
 1. The comment ends with `<!-- kulp-run:<id> -->`, invisible on GitHub. If a comment with it is there, nothing more is posted.
 2. Checking and posting happen under a database lock for that run, so two callers take turns. The lock lasts as long as one transaction, which works behind a connection pooler, and goes if the process dies.
-3. A branch or pull request left by an earlier try is accepted as it is.
+3. A branch or pull request left by an earlier try is accepted as it is, and still gets its evidence.
+
+### The evidence
+
+A pull request Kulp opens gets a document attached, "Kulp evidence", so nobody has to take its word:
+
+- what the new test did before and with the fix, and what the project's own tests did;
+- every commit that was tested to find the culprit, with the result;
+- the test's output, before and with the fix;
+- which parts a model wrote, and which model;
+- the run's id and the exact commit that was tested.
+
+`render_evidence` builds it from the saved run, not from the comment, so editing the comment cannot change it.
+
+It uses GitHub's [pull request artifacts](https://docs.github.com/en/rest/pulls/artifacts). The MCP server has no tool for them, so this is the one write that goes over REST. Publishing under the same name replaces the document, so a retry never adds a second. **The feature is in public preview**: if GitHub refuses, the same text is posted as a comment on the pull request instead.
 
 **The repository may have moved on.** The fix is whole files, so pushing them over newer ones would undo other people's work. Before opening a pull request, `post` asks GitHub which files changed since the commit Kulp worked on. If one of them is a file it would push, or GitHub cannot say (history rewritten, more than 300 files), there is no pull request and the diff goes in the comment instead.
 
@@ -208,6 +222,16 @@ Two bugs with a known culprit (`click` issue 1980 and `pyparsing` issue 695), ea
 - **Both bugs are hard here.** The real `pyparsing` fix is about 50 lines that add a method and rewrite another, more than one rewritten function. Undoing the culprit is not possible for either: later code depends on it.
 - **The explanation is the model's opinion.** Only its file and line numbers come from code. A maintainer should read it as a lead, not a finding.
 - **The `click` runs came before two changes:** trying the function with the most added lines first, and telling the explanation question which way round the commit goes. They have not been repeated.
+
+## The acceptance run
+
+The whole path, on a small test repository with a bug planted in an old commit, with the weak free model (`liquid/lfm-3-1.7b`), Postgres 17 and the real GitHub:
+
+- It named the right commit, explained it correctly and found a fix on the first attempt, in about four minutes. The fix works but is untidy: it imports `re` and defines a table again inside the function.
+- GitHub showed nothing until Approve was clicked. Then there was exactly one comment and one draft pull request.
+- A second Approve for the same run was refused, and GitHub still had one of each.
+
+**What it does not show:** the bug was small and planted, so this proves the path and not how often a fix is found. The new test also only checks that the call no longer crashes, because the bug was a crash. A fix that returned a wrong number would pass it, and only the project's own tests could catch that.
 
 ## Problems we hit
 
@@ -246,6 +270,7 @@ These came out of the real runs. The first three would have broken any use of Ku
 11. Why is the server limited to five tools when the token already limits what can be done?
 12. Checking for the marker comment before posting is not enough on its own. Why?
 13. Why is a pull request skipped when an unrelated-looking commit touched `pkg/a.py`?
+14. Why is the evidence built from the saved run and not from the approved comment?
 
 <details><summary>Answers</summary>
 
@@ -257,5 +282,6 @@ These came out of the real runs. The first three would have broken any use of Ku
 11. The token's permissions still allow closing issues or overwriting files. The tool list removes the ways to ask.
 12. Two callers can both look, both see no comment, and both post. The lock makes the second look after the first has posted.
 13. Kulp pushes the whole file as it was, plus its fix. That would silently remove the newer change.
+14. The comment can be edited before it is approved. The evidence has to say what was really run.
 
 </details>

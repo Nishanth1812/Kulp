@@ -20,10 +20,39 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 
+HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
+
 
 def _same(given: str, expected: str) -> bool:
     """Compared in constant time, so that a guess learns nothing from how long it took."""
     return hmac.compare_digest(given.encode(), expected.encode())
+
+
+def diff_files(text: str) -> list[dict]:
+    """A git diff as files, each with its lines as (kind, old line number, new line number, text)."""
+    files, old, new, header = [], 0, 0, False
+    for line in text.rstrip("\n").split("\n") if text else []:
+        started = line.startswith("diff --git ")
+        if started or not files:
+            files.append({"name": line.rpartition(" b/")[2] if started else "", "lines": []})
+            header = started
+            if started:
+                continue
+        lines = files[-1]["lines"]
+        if hunk := HUNK.match(line):
+            old, new, header = int(hunk[1]), int(hunk[2]), False
+            lines.append(("hunk", "", "", line))
+        elif header:  # between the file's name and its first change
+            if not line.startswith(("index ", "--- ", "+++ ")):
+                lines.append(("hunk", "", "", line))
+        elif line.startswith("\\"):  # "No newline at end of file"
+            lines.append(("hunk", "", "", line))
+        else:
+            kind = {"+": "add", "-": "del"}.get(line[:1], "")
+            lines.append((kind, "" if kind == "add" else old or "", "" if kind == "del" else new or "", line))
+            old += bool(old) and kind != "add"  # 0 means the diff never said where it is
+            new += bool(new) and kind != "del"
+    return files
 
 
 def create_app(store, resume: Callable[[str], None], password: str, secret_key: str) -> Flask:
@@ -43,6 +72,7 @@ def create_app(store, resume: Callable[[str], None], password: str, secret_key: 
     )
 
     app.jinja_env.globals["comment_limit"] = COMMENT_LIMIT
+    app.jinja_env.filters["diff_files"] = diff_files
 
     @app.after_request
     def harden(response):

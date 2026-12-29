@@ -237,7 +237,7 @@ def test_resume_needs_only_the_database(monkeypatch, capsys, status, url, said):
     assert said in capsys.readouterr().out
     run_id, deps, checkpointer = calls[0]
     assert run_id == "r" and deps.store is not None and deps.sandbox is None and checkpointer is not None
-    assert deps.github and deps.default_branch and deps.changed_files
+    assert deps.github and deps.default_branch and deps.changed_files and deps.attach and deps.pull_request_url
 
 
 def test_resume_of_an_unapproved_run_exits_1(monkeypatch, capsys):

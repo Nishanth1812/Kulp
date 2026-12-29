@@ -7,7 +7,14 @@ import urllib.response
 
 import pytest
 
-from kulp.services.github import changed_files, default_branch, fetch_issue, parse_issue_url
+from kulp.services.github import (
+    attach,
+    changed_files,
+    default_branch,
+    fetch_issue,
+    parse_issue_url,
+    pull_request_url,
+)
 
 
 @pytest.mark.parametrize(
@@ -221,3 +228,39 @@ def test_default_branch_is_read_from_the_repository():
     asked = []
     assert default_branch("o/r", "tok", get=answers({"default_branch": "trunk"}, asked)) == "trunk"
     assert asked == [("/repos/o/r", "tok")]
+
+
+def test_attach_replaces_the_artifact_of_that_name():
+    sent = []
+    attach("o/r", 8, "Kulp evidence", "text", "tok", send=lambda *args: sent.append(args))
+    assert sent == [("/repos/o/r/pulls/8/artifacts/Kulp%20evidence", "tok", {"body": "text"})]
+
+
+def test_attaching_sends_json_with_put(github):
+    attach("o/r", 8, "Kulp evidence", "caf\u00e9", "tok")
+    (request,) = github.requests
+    assert request.get_method() == "PUT" and json.loads(request.data) == {"body": "caf\u00e9"}
+    assert request.full_url == "https://api.github.com/repos/o/r/pulls/8/artifacts/Kulp%20evidence"
+    assert request.get_header("Content-type") == "application/json"
+
+
+def test_the_pull_request_of_a_branch_is_looked_up():
+    asked = []
+
+    def get(path, token):
+        asked.append((path, token))
+        return [{"html_url": "https://github.com/o/r/pull/8"}]
+
+    assert pull_request_url("o/r", "kulp/issue-7-abc", "tok", get) == "https://github.com/o/r/pull/8"
+    assert asked == [("/repos/o/r/pulls?state=all&head=o%3Akulp/issue-7-abc", "tok")]
+
+
+def test_a_branch_without_a_pull_request_is_an_error():
+    with pytest.raises(RuntimeError, match="kulp/x"):
+        pull_request_url("o/r", "kulp/x", get=lambda path, token: [])
+
+
+def test_a_path_with_its_own_query_keeps_it(github):
+    github.answer = lambda request: reply(request, body=[{"html_url": "u"}])
+    assert pull_request_url("o/r", "b") == "u"
+    assert github.requests[0].full_url.endswith("/pulls?state=all&head=o%3Ab&per_page=100")

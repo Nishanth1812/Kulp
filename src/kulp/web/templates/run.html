@@ -1,62 +1,111 @@
 {% extends "base.html" %}
+{% set github = "https://github.com/" ~ run.repo %}
+{% set commit = run.culprit or run.suspect %}
 {% macro diff(text) -%}
-<pre class="diff" tabindex="0">{% for line in text.splitlines() %}<span class="{{ 'add' if line[:1] == '+' else 'del' if line[:1] == '-' else '' }}">{{ line or " " }}</span>{% endfor %}</pre>
+{% for file in text | diff_files %}
+<div class="box">
+  {% if file.name %}<div class="top"><code>{{ file.name }}</code></div>{% endif %}
+  <div class="scroll" tabindex="0"><table class="diff">
+  {% for kind, old, new, line in file.lines %}<tr class="{{ kind }}"><td class="n">{{ old }}</td><td class="n">{{ new }}</td><td>{{ line }}</td></tr>
+  {% endfor %}
+  </table></div>
+</div>
+{% endfor %}
 {%- endmacro %}
-{% macro result(outcome) -%}
-{{ outcome.outcome }}{% if outcome.message %}: <span class="said">{{ outcome.message }}</span>{% endif %}
+{% macro sha(value) %}<a href="{{ github }}/commit/{{ value }}"><code>{{ value[:12] }}</code></a>{% endmacro %}
+{% macro output(title, result) -%}
+{% if result and result.log_tail %}<details><summary>{{ title }}</summary><pre tabindex="0">{{ result.log_tail }}</pre></details>{% endif %}
 {%- endmacro %}
 {% block title %}{{ run.repo }}#{{ run.issue_number }} in Kulp{% endblock %}
+{% block where %}<a href="{{ github }}">{{ run.repo }}</a>{% endblock %}
 {% block body %}
-<h1>{{ run.repo }}#{{ run.issue_number }}: {{ run.title }}</h1>
-<p><a href="https://github.com/{{ run.repo }}/issues/{{ run.issue_number }}">Read the issue on GitHub</a></p>
-{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+<h1>{{ run.title }} <span class="quiet">#{{ run.issue_number }}</span></h1>
+<p class="status">
 {% if row.status == "awaiting_approval" %}
-{% if run.problem %}<p class="alert" role="alert">The last approval failed: <span class="said">{{ run.problem }}</span>. Check the issue, then approve again.</p>{% endif %}
-<p>Waiting for your decision. <a href="#decide">Go to the decision</a></p>
+<span class="pill wait">Waiting for you</span> <span>Nothing is posted until you approve.</span> <a href="#decide">Go to the decision</a>
 {% elif row.status == "approved" %}
-<p>Approved. Reload in a moment to see the result. If nothing appears on GitHub, run <code>kulp resume {{ row.id }}</code>.</p>
+<span class="pill">Approved</span> <span>Reload in a moment to see the result. If nothing appears on GitHub, run <code>kulp resume {{ row.id }}</code>.</span>
 {% elif row.status == "rejected" %}
-<p>Rejected. Nothing will be posted.</p>
+<span class="pill bad">Rejected</span> <span>Nothing will be posted.</span>
 {% elif row.url.startswith("https://") %}
-<p>Posted. <a href="{{ row.url }}">See it on GitHub</a></p>
+<span class="pill good">Posted</span> <a href="{{ row.url }}">See the comment on GitHub</a>
 {% else %}
-<p>Status: {{ row.status }}</p>
+<span class="pill">{{ row.status }}</span>
+{% endif %}
+<a href="{{ github }}/issues/{{ run.issue_number }}">Read the issue</a>
+</p>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if run.problem and row.status == "awaiting_approval" %}<p class="alert" role="alert">The last approval failed: <span class="said">{{ run.problem }}</span>. Fix that, then approve again.</p>{% endif %}
+
+<h2>Checks</h2>
+<div class="box"><ul class="checks">
+  {% if run.head_run %}<li><span class="mark bad" aria-hidden="true">✕</span><div>The new test {{ run.head_run.outcome }} on {{ sha(run.head_sha) }}{% if run.head_run.message %}<br><span class="quiet said">{{ run.head_run.message }}</span>{% endif %}</div></li>{% endif %}
+  {% if run.culprit %}<li><span class="mark good" aria-hidden="true">✓</span><div>The commit that broke it was confirmed<br><span class="quiet">{{ run.reason }}</span></div></li>
+  {% else %}<li><span class="mark wait" aria-hidden="true">!</span><div>Not sure which commit broke it<br><span class="quiet said">{{ run.reason }}</span></div></li>{% endif %}
+  {% if run.test_after %}<li><span class="mark {{ "good" if run.test_after.outcome == "passed" else "bad" }}" aria-hidden="true">{{ "✓" if run.test_after.outcome == "passed" else "✕" }}</span><div>The new test {{ run.test_after.outcome }} with the fix</div></li>{% endif %}
+  {% if run.suite_note %}<li><span class="mark {{ "good" if run.fix_diff else "wait" }}" aria-hidden="true">{{ "✓" if run.fix_diff else "!" }}</span><div class="said">{{ run.suite_note[0] | upper }}{{ run.suite_note[1:] }}</div></li>{% endif %}
+</ul></div>
+
+{% if commit %}
+<h2>{% if run.culprit %}Cause{% else %}Suspect, not confirmed{% endif %}</h2>
+<div class="box">
+  <div class="top">{{ sha(commit.sha) }} {{ commit.subject }}</div>
+  <div class="in">
+    {% if run.explanation %}<p class="said">{% for part in run.explanation.split("`") %}{% if loop.index0 % 2 %}<code>{{ part }}</code>{% else %}{{ part }}{% endif %}{% endfor %}</p>{% endif %}
+    <details><summary>What the commit changed</summary>{{ diff(commit.diff) }}</details>
+  </div>
+</div>
 {% endif %}
 
-{% if run.culprit %}
-<h2>Commit {{ run.culprit.sha[:12] }} broke it</h2>
-<p>{{ run.culprit.subject }}</p>
-{% else %}
-<h2>Not sure which commit broke it</h2>
-<p class="said">{{ run.reason }}</p>
-{% if run.suspect %}<p>Suspect, not confirmed: {{ run.suspect.sha[:12] }} {{ run.suspect.subject }}</p>{% endif %}
+{% if run.fix_diff %}
+<h2>Proposed fix</h2>
+<p class="quiet">{% if run.fix_source == "revert" %}The commit undone.{% else %}This was written by a model{% if run.model %}, <code>{{ run.model }}</code>{% endif %}, so read it before you approve.{% endif %}</p>
+{{ diff(run.fix_diff) }}
 {% endif %}
-{% if run.explanation %}<p class="said">{{ run.explanation }}</p>{% endif %}
-{% set commit = run.culprit or run.suspect %}
-{% if commit %}<details><summary>What the commit changed</summary>{{ diff(commit.diff) }}</details>{% endif %}
 
-<h2>{% if run.fix_diff %}Proposed fix, {{ "the commit undone" if run.fix_source == "revert" else "written by a model" }}{% else %}No fix{% endif %}</h2>
-{% if run.suite_note %}<p class="said">{{ run.suite_note }}</p>{% endif %}
-{% if run.fix_diff %}{{ diff(run.fix_diff) }}{% endif %}
-
+{% if run.test %}
 <h2>The test that shows the bug</h2>
-{% if run.head_run %}<p>On <code>{{ run.head_sha[:12] }}</code> it {{ result(run.head_run) }}</p>{% endif %}
-{% if run.test_after %}<p>With the fix it {{ result(run.test_after) }}</p>{% endif %}
-{% if run.test %}<p class="quiet">{{ run.test.path }}</p><pre tabindex="0"><code>{{ run.test.code }}</code></pre>{% endif %}
+<div class="box">
+  <div class="top"><code>{{ run.test.path }}</code></div>
+  <pre tabindex="0"><code>{{ run.test.code }}</code></pre>
+</div>
+{% endif %}
+
+<h2>Evidence</h2>
+{% if run.fix_diff %}<p class="quiet">If you ask for a pull request, this is attached to it, so anyone can check how the fix was tested.</p>{% endif %}
+{{ output("Test output before the fix", run.head_run) }}
+{{ output("Test output with the fix", run.test_after) }}
+{% if run.tested %}
+<details><summary>Commits tested ({{ run.tested | length }})</summary>
+<div class="box"><ul class="checks">
+  {% for tried, verdict in run.tested %}<li>
+    <span class="mark {{ {"good": "good", "bad": "bad"}.get(verdict, "wait") }}" aria-hidden="true">{{ {"good": "✓", "bad": "✕"}.get(verdict, "?") }}</span>
+    <div>{% if tried == "undone" %}{{ sha(run.head_sha) }} with {{ commit.sha[:12] }} undone{% else %}{{ sha(tried) }}{% endif %} {{ {"good": "passes", "bad": "fails"}.get(verdict, "gives no clear answer") }}</div>
+  </li>{% endfor %}
+</ul></div></details>
+{% endif %}
+<p class="quiet">Run <code>{{ row.id }}</code></p>
 
 <h2 id="decide">{% if row.status == "awaiting_approval" %}Your decision{% else %}The comment{% endif %}</h2>
 {% if row.status == "awaiting_approval" %}
 <form method="post" action="{{ url_for('decide', run_id=row.id) }}">
   <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <label for="comment">Comment to post on the issue</label>
-  <textarea id="comment" name="comment" rows="12" maxlength="{{ comment_limit }}">{{ run.comment }}</textarea>
-  {% if run.fix_diff %}<label class="check"><input type="checkbox" name="open_pr"> Also open a draft pull request with the fix</label>{% endif %}
-  {# The first button is the one Enter presses, so it is the harmless one. #}
-  <button name="action" value="edit">Save edits</button>
-  <button name="action" value="approve" class="go">Approve</button>
-  <button name="action" value="reject">Reject</button>
+  <div class="box">
+    <div class="top"><label for="comment">Comment to post on issue #{{ run.issue_number }}</label></div>
+    <div class="in">
+      <p class="quiet">GitHub Markdown. It is posted as you leave it here.</p>
+      <textarea id="comment" name="comment" rows="18" maxlength="{{ comment_limit }}">{{ run.comment }}</textarea>
+      {% if run.fix_diff %}<label class="check"><input type="checkbox" name="open_pr"> Also open a draft pull request with the fix, the test and the evidence</label>{% endif %}
+      <div class="buttons">
+        {# The first button is the one Enter presses, so it is the harmless one. #}
+        <button name="action" value="edit">Save edits</button>
+        <button name="action" value="approve" class="go">Approve</button>
+        <button name="action" value="reject" class="no">Reject</button>
+      </div>
+    </div>
+  </div>
 </form>
 {% else %}
-<p class="said">{{ row.decision.comment if row.decision else run.comment }}</p>
+<div class="box"><div class="in"><p class="said">{{ row.decision.comment if row.decision else run.comment }}</p></div></div>
 {% endif %}
 {% endblock %}

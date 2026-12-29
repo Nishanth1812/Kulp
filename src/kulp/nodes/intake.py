@@ -66,4 +66,7 @@ def intake(state: RunState, deps: Deps) -> dict:
     )
     repo_url = f"https://github.com/{owner}/{repo}"
     workspace = deps.sandbox.checkout(repo_url, state.ref or "HEAD")
-    return {"report": report, "repo_url": repo_url, "repo_dir": workspace.path, "head_sha": workspace.commit}
+    return {
+        "report": report, "repo_url": repo_url, "repo_dir": workspace.path, "head_sha": workspace.commit,
+        "model": f"{deps.settings.model} ({deps.settings.provider})",
+    }  # fmt: skip

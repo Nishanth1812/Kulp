@@ -7,7 +7,7 @@ import pytest
 from kulp.deps import Deps
 from kulp.models import Culprit, Fix, ReproTest, RunResult, RunState
 from kulp.nodes.approve import publish_review
-from kulp.web.app import create_app
+from kulp.web.app import create_app, diff_files
 from tests.fixtures.fakes import MemoryStore, bug_report
 
 PASSWORD, SECRET = "correct horse battery", "k" * 32
@@ -23,11 +23,18 @@ def a_run(**fields) -> RunState:
             "status": "culprit_found",
             "report": bug_report(repo="o/r", issue_number=7, title="parse fails on leap days"),
             "test": ReproTest(path="tests/test_kulp_7.py", code="def test_leap():\n    parse('29-02')"),
-            "head_run": RunResult(outcome="failed", exception_type="ValueError", message="ValueError: bad date"),
+            "head_run": RunResult(
+                outcome="failed",
+                exception_type="ValueError",
+                message="ValueError: bad date",
+                log_tail="E  Traceback here",
+            ),
+            "model": "tiny (groq)",
+            "tested": {"ffff0000": "bad", "eeee1111": "good", "undone": "good"},
             "culprit": Culprit(sha="0123456789abcdef", subject="Rename separate()", diff="-old line\n+new line"),
             "explanation": "It renamed the function but not its caller.",
             "fix": Fix(files={"a.py": "x"}, diff="@@ -1 +1 @@\n-x = 0\n+x = 1", source="model"),
-            "test_after": RunResult(outcome="passed"),
+            "test_after": RunResult(outcome="passed", log_tail="1 passed in 0.01s"),
             "suite_note": "the project's tests pass with the fix",
             **fields,
         }
@@ -138,8 +145,13 @@ def test_page_shows_test_culprit_results_and_fix(logged_in):
         "ValueError: bad date",
         "passed",
         "+x = 1",
-        "the project&#39;s tests pass with the fix",
+        "The project&#39;s tests pass with the fix",
         "written by a model",
+        "tiny (groq)",
+        "E  Traceback here",
+        "1 passed in 0.01s",
+        'href="https://github.com/o/r/commit/ffff0000"',
+        "with 0123456789ab undone",
         '<label for="comment">',
         'maxlength="60000"',  # less than GitHub's limit, to leave room for what posting adds
         'value="approve"',
@@ -154,7 +166,7 @@ def test_page_shows_test_culprit_results_and_fix(logged_in):
 
 
 def test_an_unsure_run_shows_why_and_offers_no_pull_request(resumed):
-    store = stored(status="not_sure", reason="the test is flaky", culprit=None, explanation="", fix=None,
+    store = stored(status="not_sure", reason="the test is flaky", culprit=None, explanation="", fix=None, tested={},
                    test_after=None, suite_note="")  # fmt: skip
     page = get(sign_in(client_for(store, resumed))).get_data(as_text=True)
     assert "the test is flaky" in page and "def test_leap():" in page and 'name="open_pr"' not in page
@@ -165,6 +177,54 @@ def test_a_suspect_is_named_as_one(resumed):
     store = stored(status="not_sure", reason="cannot be undone", culprit=None, suspect=suspect, fix=None)
     page = get(sign_in(client_for(store, resumed))).get_data(as_text=True)
     assert "Suspect, not confirmed" in page and "fedcba987654" in page
+
+
+def test_code_in_the_explanation_is_shown_as_code(resumed):
+    page = get(sign_in(client_for(stored(explanation="Changed: `a.py:3` (<b>)"), resumed))).data
+    assert b"Changed: <code>a.py:3</code> (&lt;b&gt;)" in page
+
+
+def test_a_run_saved_before_evidence_was_recorded_still_shows(logged_in, store):
+    for name in ("tested", "model"):
+        del store.rows["r"]["payload"][name]
+    response = get(logged_in)
+    assert response.status_code == 200 and b"Commits tested" not in response.data
+
+
+DIFF = """diff --git a/pkg/a.py b/pkg/a.py
+index 1..2 100644
+--- a/pkg/a.py
++++ b/pkg/a.py
+@@ -4,3 +4,3 @@ def f():
+ same
+--- a comment
++++ better
+ end
+diff --git a/new.py b/new.py
+new file mode 100644
+@@ -0,0 +1 @@
++x
+\\ No newline at end of file
+"""
+
+
+def test_a_diff_is_split_into_files_with_line_numbers():
+    first, second = diff_files(DIFF)
+    assert (first["name"], second["name"]) == ("pkg/a.py", "new.py")
+    assert first["lines"] == [
+        ("hunk", "", "", "@@ -4,3 +4,3 @@ def f():"),
+        ("", 4, 4, " same"),
+        ("del", 5, "", "--- a comment"),
+        ("add", "", 5, "+++ better"),
+        ("", 6, 6, " end"),
+    ]
+    assert second["lines"][0] == ("hunk", "", "", "new file mode 100644")
+    assert second["lines"][2] == ("add", "", 1, "+x") and second["lines"][3][0] == "hunk"
+
+
+def test_a_diff_without_headers_still_shows():
+    assert diff_files("+a\n-b") == [{"name": "", "lines": [("add", "", "", "+a"), ("del", "", "", "-b")]}]
+    assert diff_files("") == []
 
 
 def test_post_without_csrf_token_is_400(logged_in, store, resumed):

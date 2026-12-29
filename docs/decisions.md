@@ -18,6 +18,7 @@ Each entry: what was chosen, what else was possible, and why.
 | The model answers in a code block, YES/NO or `NAME: value` lines | JSON mode or tool calling | Weak and free models do these unreliably, and not every provider offers them |
 | Sandbox drives the `docker` command | The Docker Python library, or folder mounts | One less dependency, and the same behaviour on Windows and Linux |
 | Reading GitHub uses its REST API; writing uses GitHub's MCP server | One of the two for both | Reading is two simple requests; the plan calls for MCP for actions |
+| Evidence is attached as a pull request artifact, over REST, with a comment as the fallback | Files committed to the branch; a gist | Committed files would be merged into the project; a gist needs another permission. Artifacts are a preview feature, so there is a fallback |
 | Code that talks to an outside service is also checked against the real service, outside `tests/` | Only made-up answers in unit tests | Unit tests cannot show that our idea of the service is right. It found a lost token on renamed repositories |
 | The approval page has a password and CSRF protection | An unguessable link | Anyone with the link could otherwise approve |
 | A tested revert is the fix of last resort | No fix when the model fails | It works without any model skill, and is labelled as a revert |

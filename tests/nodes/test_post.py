@@ -4,8 +4,8 @@ import time
 import pytest
 
 from kulp.deps import Deps
-from kulp.models import COMMENT_LIMIT, Culprit, Decision, Fix, ReproTest, RunState
-from kulp.nodes.post import post, render_comment, safe_markdown
+from kulp.models import COMMENT_LIMIT, Culprit, Decision, Fix, ReproTest, RunResult, RunState
+from kulp.nodes.post import post, render_comment, render_evidence, safe_markdown
 from kulp.services.github_mcp import GitHubError
 from tests.fixtures.fakes import MemoryStore, bug_report
 
@@ -24,6 +24,10 @@ def a_run(**fields) -> RunState:
             "status": "approved",
             "report": bug_report(repo="o/r", issue_number=7, title="parse fails"),
             "test": TEST,
+            "head_run": RunResult(outcome="failed", exception_type="ValueError", log_tail="E  ValueError: bad date"),
+            "test_after": RunResult(outcome="passed", log_tail="1 passed in 0.01s"),
+            "model": "tiny (groq)",
+            "tested": {"aaaa1111": "bad", "bbbb2222": "good", "cccc3333": "skip", "undone": "good"},
             "culprit": Culprit(sha=SHA, subject="Rename separate()", diff="+x"),
             "explanation": "It renamed it.",
             "fix": FIX,
@@ -39,6 +43,7 @@ class FakeGitHub:
         self.existing, self.fails, self.slow = list(comments), fails or {}, slow
         self.sent, self.branches, self.pushed, self.prs, self.opened = [], [], [], [], 0
         self.changed, self.cannot_compare, self.compared = [], False, []
+        self.attached = {}
 
     def __call__(self):  # what deps.github is: something that opens a client
         self.opened += 1
@@ -56,7 +61,7 @@ class FakeGitHub:
 
     def comments(self, repo, number):
         self._maybe_fail("comments")
-        found = list(self.existing)
+        found = [comment for comment in self.existing if comment.get("number", 7) == number]
         time.sleep(self.slow)
         return found
 
@@ -64,7 +69,7 @@ class FakeGitHub:
         self._maybe_fail("comment")
         url = f"https://github.com/{repo}/issues/{number}#issuecomment-{len(self.existing) + 1}"
         self.sent.append(body)
-        self.existing.append({"body": body, "html_url": url})
+        self.existing.append({"body": body, "html_url": url, "number": number})
         return url
 
     def create_branch(self, repo, branch):
@@ -78,6 +83,14 @@ class FakeGitHub:
         self.prs.append({"title": title, "body": body, "head": head, "base": base})
         return "https://github.com/o/r/pull/8"
 
+    def attach(self, repo, number, name, body):  # like the real one, the same name replaces
+        if "attach" in self.fails:
+            raise RuntimeError(self.fails["attach"])
+        self.attached[(repo, number, name)] = body
+
+    def pull_request_url(self, repo, branch):
+        return f"https://github.com/{repo}/pull/8"
+
     def changed_files(self, repo, base, head):
         self.compared.append((repo, base, head))
         return None if self.cannot_compare else self.changed
@@ -88,7 +101,8 @@ def deps_for(github: FakeGitHub, store=None) -> Deps:
     store.publish("r1abcdef99", {})
     store.decide("r1abcdef99", Decision(action="approve", comment="Found it."))
     return Deps(None, None, None, None, store=store, github=github,
-                default_branch=lambda repo: "main", changed_files=github.changed_files)  # fmt: skip
+                default_branch=lambda repo: "main", changed_files=github.changed_files,
+                attach=github.attach, pull_request_url=github.pull_request_url)  # fmt: skip
 
 
 WANTS_PR = Decision(action="approve", comment="Found it.", open_pr=True)
@@ -152,6 +166,36 @@ def test_draft_pr_contains_fix_and_test():
     assert "Draft pull request: https://github.com/o/r/pull/8" in github.sent[0]
 
 
+EVIDENCE = ("o/r", 8, "Kulp evidence")
+
+
+def test_the_evidence_is_attached_to_the_pull_request():
+    github, state = FakeGitHub(), a_run(decision=WANTS_PR)
+    post(state, deps_for(github))
+    assert github.attached == {EVIDENCE: render_evidence(state)} and len(github.sent) == 1
+
+
+def test_evidence_that_cannot_be_attached_goes_in_a_comment_once():
+    github, state = FakeGitHub(fails={"attach": "404 Not Found"}), a_run(decision=WANTS_PR)
+    deps = deps_for(github)
+    write = github.comment
+    github.comment = lambda repo, number, body: write(repo, number, body) if number == 8 else 1 / 0
+    with pytest.raises(ZeroDivisionError):  # the evidence got there, the comment on the issue did not
+        post(state, deps)
+    github.comment, github.fails["pr"] = write, "422 A pull request already exists"
+    assert post(state, deps)["status"] == "posted"
+    assert [comment["number"] for comment in github.existing] == [8, 7]
+    assert render_evidence(state) in github.sent[0] and "Draft pull request:" in github.sent[1]
+
+
+def test_nothing_is_attached_without_a_pull_request():
+    github = FakeGitHub()
+    github.cannot_compare = True
+    post(a_run(decision=WANTS_PR), deps_for(github))
+    post(a_run(), deps_for(FakeGitHub()))
+    assert github.attached == {} and len(github.sent) == 1
+
+
 @pytest.mark.parametrize("state", [a_run(), a_run(decision=WANTS_PR, fix=None)])
 def test_no_pull_request_unless_asked_for_and_there_is_a_fix(state):
     github = FakeGitHub()
@@ -195,7 +239,8 @@ def test_a_diff_too_long_for_github_is_left_out():
 def test_a_pull_request_already_open_does_not_stop_the_comment():
     github = FakeGitHub(fails={"pr": "422 Validation Failed: A pull request already exists for o:kulp/issue-7"})
     out = post(a_run(decision=WANTS_PR), deps_for(github))
-    assert out["status"] == "posted" and "already open from branch `kulp/issue-7-r1abcdef`" in github.sent[0]
+    assert out["status"] == "posted" and "Draft pull request: https://github.com/o/r/pull/8" in github.sent[0]
+    assert list(github.attached) == [EVIDENCE]  # the earlier try may have stopped before attaching it
 
 
 @pytest.mark.parametrize("what,decision", [("comments", WANTS_PR), ("pr", WANTS_PR), ("comment", WANTS_PR)])
@@ -233,7 +278,60 @@ def test_the_comment_says_what_was_found_and_shows_the_test_and_fix():
     body = render_comment(a_run())
     assert "Commit 0123456789ab (Rename separate()) broke this." in body and "It renamed it." in body
     assert "```python\ndef test_a():\n    boom()\n```" in body
-    assert "```diff\n-x = 0\n+x = 1\n```" in body and "the project's tests pass with the fix" in body
+    assert "```diff\n-x = 0\n+x = 1\n```" in body
+
+
+def test_the_comment_has_a_table_of_what_was_run():
+    body = render_comment(a_run())
+    assert "| New test on `abc123def456` | ❌ fails with `ValueError` |" in body
+    assert "| New test with the fix | ✅ passes |" in body
+    assert "| The project's own tests | ✅ The project's tests pass with the fix |" in body
+    assert body.count("<details>") == body.count("</details>") == 1
+
+
+def test_a_comment_without_a_fix_claims_nothing_about_one():
+    body = render_comment(a_run(fix=None, test_after=None, suite_note="no fix passed; the last one tried: a | b"))
+    assert "❌ fails with" in body and "✅" not in body and "fix" not in body.lower().replace("no fix", "")
+
+
+def test_a_table_cell_cannot_break_out_of_the_table():
+    body = render_comment(a_run(suite_note="one | two\nthree @bob"))
+    assert "| ✅ One \\| two three `@bob` |" in body
+
+
+def test_the_comment_says_which_part_a_model_wrote():
+    assert "written by a model" in render_comment(a_run())
+    assert "written by a model" not in render_comment(a_run(explanation="", fix=None))
+
+
+def test_the_evidence_shows_everything_that_was_run():
+    text = render_evidence(a_run())
+    for wanted in (
+        "`tiny (groq)`",
+        "r1abcdef99",
+        "abc123def4567890",
+        "https://github.com/o/r/issues/7",
+        "| aaaa1111 | ❌ fails |",
+        "| bbbb2222 | ✅ passes |",
+        "| cccc3333 | ❔ no clear answer |",
+        "with 0123456789ab undone | ✅ passes |",
+        "```text\nE  ValueError: bad date\n```",
+        "```text\n1 passed in 0.01s\n```",
+    ):
+        assert wanted in text, wanted
+    assert text.index("aaaa1111") < text.index("bbbb2222")
+
+
+def test_evidence_of_a_run_saved_before_it_was_recorded_still_renders():
+    text = render_evidence(a_run(model="", tested={}, head_run=None, test_after=None))
+    assert "Commits tested" not in text and "Test output" not in text and "``" not in text.replace("```", "")
+
+
+def test_test_output_cannot_break_the_evidence():
+    log = "\x1b[31mred\x00 \ud800\n```\n</details> @octocat"
+    text = render_evidence(a_run(head_run=RunResult(outcome="failed", log_tail=log)))
+    assert "````text\n[31mred \n```\n</details> @octocat\n````" in text
+    text.encode("utf-8")
 
 
 def test_revert_fix_is_labelled_as_a_revert():
