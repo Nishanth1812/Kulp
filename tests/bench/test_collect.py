@@ -68,8 +68,32 @@ def test_only_the_touched_tests_are_kept_with_what_they_need():
     code = only_tests(AFTER, ["test_new", "TestBox::test_hinge"])
     for kept in ("import pytest", "LIMIT = 3", "def box", "def helper", "def test_new", "def test_hinge"):
         assert kept in code
-    for gone in ("test_old", "test_grows", "test_lid", "TestOther"):
+    for gone in ("test_old", "test_grows", "test_lid", "test_far"):
         assert gone not in code
+    compile(code, "test_kulp_bench.py", "exec")
+
+
+UNITTEST = """from unittest import TestCase
+
+class AdjacentTests(TestCase):
+    def test_typical(self):
+        self.assertTrue(1)
+
+    def test_empty(self):
+        self.assertTrue(1)
+
+class Shared:
+    def test_only(self):
+        pass
+"""
+
+
+def test_unittest_classes_are_read_whatever_they_are_called():
+    changed = UNITTEST.replace("def test_empty(self):\n        self.assertTrue(1)", "def test_empty(self):\n        self.assertTrue(2)")
+    assert touched_tests(UNITTEST, changed) == ["AdjacentTests::test_empty"]
+    code = only_tests(changed, ["AdjacentTests::test_empty"])
+    # A class is never removed: something else may be built on it.
+    assert "def test_empty" in code and "def test_typical" not in code and "class Shared:\n    pass" in code
     compile(code, "test_kulp_bench.py", "exec")
 
 

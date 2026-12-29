@@ -31,16 +31,18 @@ ROOT = Path(__file__).parents[1]
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
+def _is_test(node: ast.stmt) -> bool:
+    return isinstance(node, FUNCTIONS) and node.name.startswith("test")
+
+
 def _tests(code: str) -> dict[str, str]:
-    """Each test in a file, "test_a" or "TestB::test_c", with its syntax tree as text."""
+    """Each test in a file, "test_a" or "SomeClass::test_c", with its syntax tree as text."""
     found = {}
     for node in ast.parse(code).body:
-        if isinstance(node, FUNCTIONS) and node.name.startswith("test"):
+        if _is_test(node):
             found[node.name] = ast.dump(node)
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            for method in node.body:
-                if isinstance(method, FUNCTIONS) and method.name.startswith("test"):
-                    found[f"{node.name}::{method.name}"] = ast.dump(method)
+        elif isinstance(node, ast.ClassDef):  # unittest classes are called anything
+            found.update({f"{node.name}::{one.name}": ast.dump(one) for one in node.body if _is_test(one)})
     return found
 
 
@@ -57,19 +59,13 @@ def only_tests(code: str, keep: list[str]) -> str:
     """`code` without its other tests, which may use things older commits do not have."""
 
     def wanted(node: ast.stmt, prefix: str = "") -> bool:
-        return not (isinstance(node, FUNCTIONS) and node.name.startswith("test")) or prefix + node.name in keep
+        return not _is_test(node) or prefix + node.name in keep
 
     tree = ast.parse(code)
-    body = []
+    tree.body = [node for node in tree.body if wanted(node)]
     for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            if not any(name.startswith(f"{node.name}::") for name in keep):
-                continue
-            node.body = [one for one in node.body if wanted(one, f"{node.name}::")]
-        elif not wanted(node):
-            continue
-        body.append(node)
-    tree.body = body
+        if isinstance(node, ast.ClassDef):  # never removed: another class may be built on it
+            node.body = [one for one in node.body if wanted(one, f"{node.name}::")] or [ast.Pass()]
     return ast.unparse(tree) + "\n"
 
 
@@ -196,7 +192,17 @@ def sandbox_factory(deps: Deps) -> Callable:
             run_id=case["id"], issue_url=case["issue_url"], repo_dir=repo_dir, head_sha=head,
             test=test, head_run=head_run,
         )  # fmt: skip
-        return make_evaluator(deps, state)
+        skips: list[str] = []
+        evaluate = make_evaluator(deps, state, skips)
+
+        def explained(sha: str, cap_date: str | None = None) -> str:
+            before = len(skips)
+            verdict = evaluate(sha, cap_date)
+            for why in skips[before:]:  # a refused case is only understood with these
+                log.info("    %s", " ".join(why.split())[:300])
+            return verdict
+
+        return explained
 
     return factory
 
