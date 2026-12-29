@@ -64,7 +64,7 @@ def everything(github):
     github.comment("o/r", 7, "hello")
     github.create_branch("o/r", "kulp/issue-7")
     github.push_files("o/r", "kulp/issue-7", {"a.py": "x = 1\n", "tests/test_a.py": ""}, "Fix it")
-    github.open_draft_pr("o/r", "Fix it", "why", "kulp/issue-7", "main")
+    github.open_pr("o/r", "Fix it", "why", "kulp/issue-7", "main")
 
 
 @pytest.mark.parametrize("count", [0, 3, 100, 230])
@@ -87,13 +87,13 @@ def test_a_comment_hands_back_its_address():
     assert fake.calls == [("add_issue_comment", {"owner": "o", "repo": "r", "issue_number": 7, "body": "hello"})]
 
 
-def test_draft_pr_is_always_draft():
+def test_a_pull_request_is_opened_ready_for_review():
     fake = FakeGitHub()
     with GitHub(fake.server) as github:
-        url = github.open_draft_pr("o/r", "Fix it", "why", "kulp/issue-7", "main")
+        url = github.open_pr("o/r", "Fix it", "why", "kulp/issue-7", "main")
     tool, sent = fake.calls[0]
     assert url == "https://github.com/o/r/pull/8" and tool == "create_pull_request"
-    assert sent["draft"] is True and (sent["head"], sent["base"], sent["body"]) == ("kulp/issue-7", "main", "why")
+    assert sent["draft"] is False and (sent["head"], sent["base"], sent["body"]) == ("kulp/issue-7", "main", "why")
 
 
 def test_files_are_pushed_with_their_whole_text():
@@ -117,7 +117,7 @@ def test_create_branch_already_exists_is_ok():
         ("add_issue_comment", lambda g: g.comment("o/r", 7, "x")),
         ("create_branch", lambda g: g.create_branch("o/r", "b")),
         ("push_files", lambda g: g.push_files("o/r", "b", {"a.py": ""}, "m")),
-        ("create_pull_request", lambda g: g.open_draft_pr("o/r", "t", "b", "h", "main")),
+        ("create_pull_request", lambda g: g.open_pr("o/r", "t", "b", "h", "main")),
     ],
 )
 def test_tool_error_raises(tool, call):

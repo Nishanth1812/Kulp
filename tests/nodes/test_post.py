@@ -84,7 +84,7 @@ class FakeGitHub:
     def push_files(self, repo, branch, files, message):
         self.pushed.append((branch, files, message))
 
-    def open_draft_pr(self, repo, title, body, head, base):
+    def open_pr(self, repo, title, body, head, base):
         self._maybe_fail("pr")
         self.prs.append({"title": title, "body": body, "head": head, "base": base})
         return "https://github.com/o/r/pull/8"
@@ -158,7 +158,7 @@ def test_two_posts_at_the_same_moment_comment_once():
     assert len(github.sent) == 1
 
 
-def test_draft_pr_contains_fix_and_test():
+def test_the_pull_request_contains_fix_and_test():
     github = FakeGitHub()
     post(a_run(decision=WANTS_PR), deps_for(github))
     branch = "kulp/issue-7-r1abcdef"
@@ -169,7 +169,7 @@ def test_draft_pr_contains_fix_and_test():
     (pr,) = github.prs
     assert (pr["head"], pr["base"], pr["title"]) == (branch, "main", "Proposed fix for #7")
     assert "For #7." in pr["body"] and "Found it." in pr["body"]
-    assert "Draft pull request: https://github.com/o/r/pull/8" in github.sent[0]
+    assert "Pull request: https://github.com/o/r/pull/8" in github.sent[0]
 
 
 EVIDENCE = ("o/r", 8, "Kulp evidence")
@@ -191,7 +191,7 @@ def test_evidence_that_cannot_be_attached_goes_in_a_comment_once():
     github.comment, github.fails["pr"] = write, "422 A pull request already exists"
     assert post(state, deps)["status"] == "posted"
     assert [comment["number"] for comment in github.existing] == [8, 7]
-    assert render_evidence(state) in github.sent[0] and "Draft pull request:" in github.sent[1]
+    assert render_evidence(state) in github.sent[0] and "Pull request:" in github.sent[1]
 
 
 def test_nothing_is_attached_without_a_pull_request():
@@ -245,7 +245,7 @@ def test_a_diff_too_long_for_github_is_left_out():
 def test_a_pull_request_already_open_does_not_stop_the_comment():
     github = FakeGitHub(fails={"pr": "422 Validation Failed: A pull request already exists for o:kulp/issue-7"})
     out = post(a_run(decision=WANTS_PR), deps_for(github))
-    assert out["status"] == "posted" and "Draft pull request: https://github.com/o/r/pull/8" in github.sent[0]
+    assert out["status"] == "posted" and "Pull request: https://github.com/o/r/pull/8" in github.sent[0]
     assert list(github.attached) == [EVIDENCE]  # the earlier try may have stopped before attaching it
 
 

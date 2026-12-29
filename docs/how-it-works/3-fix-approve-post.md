@@ -174,7 +174,7 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 | `comment` | `add_issue_comment` |
 | `create_branch` | `create_branch` |
 | `push_files` | `push_files` |
-| `open_draft_pr` | `create_pull_request`, always as a draft |
+| `open_pr` | `create_pull_request`, ready for review |
 
 - **The token** is passed in the server's environment, never in its arguments, which other programs can read. Use a fine-grained token for the one repository, with Contents, Issues and Pull requests set to read and write. A classic token needs the whole `repo` scope, which reaches every repository you have; with less, the server hides the tools that write.
 - **Comments are read a page at a time** until a short page: GitHub gives 30 unless asked, and 100 at most. A missed comment would mean posting twice.
@@ -185,7 +185,7 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 
 ## Posting
 
-[nodes/post.py](../../src/kulp/nodes/post.py) is the only code that writes to GitHub, and it does nothing without an approval. It posts the comment **as approved**. If a draft pull request was asked for, it goes on a branch `kulp/issue-<number>-<run id>` holding the fix and the new test.
+[nodes/post.py](../../src/kulp/nodes/post.py) is the only code that writes to GitHub, and it does nothing without an approval. It posts the comment **as approved**. If a pull request was asked for, it goes on a branch `kulp/issue-<number>-<run id>` holding the fix and the new test.
 
 **Exactly once.** Posting can fail half way and be tried again, or two `resume` calls can overlap. Three things stop a double post:
 

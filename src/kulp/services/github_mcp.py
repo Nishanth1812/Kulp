@@ -72,7 +72,7 @@ class GitHub(McpSession):
         listed = [{"path": path, "content": content} for path, content in files.items()]
         self._call("push_files", **_where(repo), branch=branch, files=listed, message=message)
 
-    def open_draft_pr(self, repo: str, title: str, body: str, head: str, base: str) -> str:
-        """The pull request's address. Always a draft: a person decides when it is ready."""
-        arguments = {"title": title, "body": body, "head": head, "base": base, "draft": True}
+    def open_pr(self, repo: str, title: str, body: str, head: str, base: str) -> str:
+        """The pull request's address. Ready for review: a person approved it on the review page."""
+        arguments = {"title": title, "body": body, "head": head, "base": base, "draft": False}
         return json.loads(self._call("create_pull_request", **_where(repo), **arguments))["html_url"]

@@ -370,7 +370,7 @@ def test_approve_saves_edited_comment_and_resumes_once(logged_in, store, resumed
     assert "Line one." in page and "kulp resume r" in page and "<textarea" not in page
 
 
-def test_approve_can_ask_for_a_draft_pull_request(logged_in, store):
+def test_approve_can_ask_for_a_pull_request(logged_in, store):
     decide(logged_in, open_pr="on")
     assert store.get("r")["decision"]["open_pr"] is True
 

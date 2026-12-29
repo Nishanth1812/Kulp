@@ -124,7 +124,7 @@ def render_comment(state: RunState) -> str:
 
 
 def _pull_request(state: RunState, deps: Deps, github) -> list[str]:
-    """Open a draft with the fix and the test, if that is still safe. What to add to the comment."""
+    """Open a pull request with the fix and the test, if that is still safe. What to add to the comment."""
     repo, number = state.report.repo, state.report.issue_number
     files = {**state.fix.files, state.test.path: state.test.code}
     base = deps.default_branch(repo)
@@ -138,13 +138,13 @@ def _pull_request(state: RunState, deps: Deps, github) -> list[str]:
     github.create_branch(repo, branch)
     github.push_files(repo, branch, files, title)
     try:
-        url = github.open_draft_pr(repo, title, f"For #{number}.\n\n{state.decision.comment}", branch, base)
+        url = github.open_pr(repo, title, f"For #{number}.\n\n{state.decision.comment}", branch, base)
     except GitHubError as error:
         if "already exists" not in str(error):  # an earlier try got this far and no further
             raise
         url = deps.pull_request_url(repo, branch)
     _attach_evidence(state, deps, github, int(url.rpartition("/")[2]))
-    return [f"Draft pull request: {url}"]
+    return [f"Pull request: {url}"]
 
 
 def _attach_evidence(state: RunState, deps: Deps, github, number: int) -> None:

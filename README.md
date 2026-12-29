@@ -4,7 +4,7 @@
 
 [Website](https://nishanth1812.github.io/Kulp/) &middot; [Brand guide](docs/brand/README.md)
 
-Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, or says it is not sure, and proposes a fix that it has run. After you approve, it posts a comment and can open a draft pull request with the evidence attached: every commit it tested, the test output before and after, and which model wrote what.
+Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, or says it is not sure, and proposes a fix that it has run. After you approve, it posts a comment and can open a pull request with the evidence attached: every commit it tested, the test output before and after, and which model wrote what.
 
 ## Setup
 

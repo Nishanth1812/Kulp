@@ -5,8 +5,8 @@ Everything here uses free plans. Do the steps in order. "Target repository" mean
 **Before you start:** merge Kulp into `main`, then tag it, because both workflows run that tag:
 
 ```
-git tag v0.4.0 main
-git push origin v0.4.0
+git tag v0.4.1 main
+git push origin v0.4.1
 ```
 
 ## 1. Database (Neon)
