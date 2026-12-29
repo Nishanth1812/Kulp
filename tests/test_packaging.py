@@ -1,0 +1,62 @@
+"""What the hosted page is built from."""
+
+import json
+import re
+import runpy
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+from flask import Flask
+
+from kulp.web.app import HOSTED
+
+ROOT = Path(__file__).parents[1]
+SETTINGS = {
+    "DATABASE_URL": "postgres://db",  # nothing connects until a page is asked for
+    "KULP_WEB_PASSWORD": "correct horse battery",
+    "KULP_SECRET_KEY": "k" * 64,
+    "KULP_DISPATCH_REPO": "o/demo",
+    "KULP_DISPATCH_TOKEN": "tok",
+}
+
+
+@pytest.fixture
+def entry(monkeypatch):
+    for name, value in SETTINGS.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    return lambda: runpy.run_path(str(ROOT / "app.py"))
+
+
+def test_the_entry_point_holds_the_page_and_finds_the_code_itself(entry):
+    app = entry()["app"]
+    assert isinstance(app, Flask) and app.config["SESSION_COOKIE_SECURE"] is True
+    assert sys.path[0] == str(ROOT / "src")  # the host may install the dependencies and not Kulp
+
+
+def test_the_entry_point_says_what_is_missing(entry, monkeypatch):
+    monkeypatch.delenv("KULP_SECRET_KEY")
+    with pytest.raises(ValueError, match="KULP_SECRET_KEY"):
+        entry()
+
+
+def test_the_host_installs_only_what_the_page_needs():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    names = {line.split("[")[0].split(">")[0] for line in project["project"]["dependencies"]}
+    assert names == {"flask", "psycopg", "pydantic"}
+
+
+def test_the_host_leaves_out_only_what_the_page_does_not_read():
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    left_out = config["functions"]["app.py"]["excludeFiles"].strip("{}").split(",")
+    assert {"tests/**", "docs/**", "evals/**"} <= set(left_out)
+    assert not any(pattern.startswith(("src", "app", "**")) for pattern in left_out)
+
+
+def test_the_setup_guide_names_every_setting_the_deployment_reads():
+    workflows = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "deploy" / "workflows").glob("*.yml"))
+    names = set(re.findall(r"(?:secrets|vars)\.(\w+)", workflows)) | set(HOSTED)
+    guide = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+    assert names and not sorted(name for name in names if f"`{name}`" not in guide)

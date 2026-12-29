@@ -2,7 +2,7 @@
 
 **Goal:** run Kulp with no server of your own.
 
-**Built:** tasks 1 and 2 of 4: [the signal from the page](#approving-from-the-hosted-page), [the password limit](#guessing-the-password) and [the two workflows](#the-two-workflows). The hosting setup and the real check are still to come, so nothing is deployed yet and the workflows have never run.
+**Built:** tasks 1 to 3 of 4: [the signal from the page](#approving-from-the-hosted-page), [the password limit](#guessing-the-password), [the two workflows](#the-two-workflows) and [the hosting setup](#hosting-the-page). The real check is still to come, so nothing is deployed yet and the workflows have never run.
 
 ## The shape of it
 
@@ -54,6 +54,15 @@ They are kept in [deploy/workflows](../../deploy/workflows) and copied into the 
 **Who can start a run.** Adding a label needs triage rights on the repository. An issue template that adds `kulp` by itself would let anyone start one, so do not make one.
 
 **If a job fails.** When `kulp resume` itself fails, the run goes back to waiting and the page says why. If the job failed before Kulp ran (the checkout or the install), or was cancelled, the run still says approved: use "Re-run failed jobs" on the Actions tab. A run that hits the 90 minutes leaves nothing to review.
+
+## Hosting the page
+
+[deploy/README.md](../../deploy/README.md) gives the steps. Two files at the top of the repository are for Vercel:
+
+- [app.py](../../app.py) is where Vercel looks for a Flask `app`. It adds `src/` to the import path, so the page works whether or not Kulp itself gets installed.
+- [vercel.json](../../vercel.json) leaves tests and docs out of the upload.
+
+**The page needs almost nothing:** Flask, psycopg and pydantic, which are the project's plain dependencies. Everything the agent needs is in the `agent` extra, which Vercel does not install. The page was started from a clean environment holding only the plain set.
 
 ## Test yourself
 
