@@ -17,7 +17,7 @@ flowchart TD
     D --> E[fix: write and test a fix]
     E --> F[approve: wait for a person]
     F -->|rejected| Y[stop: nothing posted]
-    F -->|approved| G[post: comment or draft pull request]
+    F -->|approved| G[post: comment or pull request]
     D -->|not sure| F
 ```
 

@@ -65,7 +65,7 @@ def test_one_job_at_a_time_and_not_for_ever(text, group, minutes):
 def test_actions_are_pinned_and_the_checkout_leaves_no_token(text):
     used = re.findall(r"uses: (\S+)", text)
     assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action) for action in used)
-    assert "persist-credentials: false" in text and "ref: v0.4.0\n" in text
+    assert "persist-credentials: false" in text and "ref: v0.4.1\n" in text
     assert "write" not in text.partition("permissions:")[2].partition("jobs:")[0]
 
 

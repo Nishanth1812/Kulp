@@ -133,7 +133,7 @@ flowchart TD
 uv run --env-file .env kulp serve
 ```
 
-[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It opens with the trail of commits Kulp tested, oldest to newest, with the culprit where green turns red. Then come why it broke, the fix, the new test, the [evidence](#the-evidence) and the draft comment to edit, with the checks alongside. The evidence is on the page because you should see everything that will become public before you approve it.
+[web/app.py](../../src/kulp/web/app.py) is a small Flask page at `http://127.0.0.1:5000`. `kulp run` prints the address of each run's page. It opens with the answer (which commit broke it, or why that is not known) and the trail of commits Kulp tested, oldest to newest, with a key. Then it goes through what happened in numbered steps: the test written from the issue, what it did on the latest code, the table of commits it was run on with each result, and the fix with what the tests did with it. A short list of results sits alongside, and the draft comment to edit comes last. Everything in the [evidence](#the-evidence) is on the page, because you should see what will become public before you approve it.
 
 The dots on the trail appear in the order they were tested. The space between two of them grows with the number of commits skipped, but slowly (by its logarithm), so a search over thousands still fits.
 
@@ -174,7 +174,7 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 | `comment` | `add_issue_comment` |
 | `create_branch` | `create_branch` |
 | `push_files` | `push_files` |
-| `open_draft_pr` | `create_pull_request`, always as a draft |
+| `open_pr` | `create_pull_request`, ready for review |
 
 - **The token** is passed in the server's environment, never in its arguments, which other programs can read. Use a fine-grained token for the one repository, with Contents, Issues and Pull requests set to read and write. A classic token needs the whole `repo` scope, which reaches every repository you have; with less, the server hides the tools that write.
 - **Comments are read a page at a time** until a short page: GitHub gives 30 unless asked, and 100 at most. A missed comment would mean posting twice.
@@ -185,7 +185,7 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 
 ## Posting
 
-[nodes/post.py](../../src/kulp/nodes/post.py) is the only code that writes to GitHub, and it does nothing without an approval. It posts the comment **as approved**. If a draft pull request was asked for, it goes on a branch `kulp/issue-<number>-<run id>` holding the fix and the new test.
+[nodes/post.py](../../src/kulp/nodes/post.py) is the only code that writes to GitHub, and it does nothing without an approval. It posts the comment **as approved**. If a pull request was asked for, it goes on a branch `kulp/issue-<number>-<run id>` holding the fix and the new test.
 
 **Exactly once.** Posting can fail half way and be tried again, or two `resume` calls can overlap. Three things stop a double post:
 
