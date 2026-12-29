@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kulp — Find the commit that broke it</title>
+<meta name="description" content="Turns a GitHub issue about a Python project into a failing test, bisects to the culprit commit inside Docker, and proposes a verified fix for your approval.">
+<meta property="og:title" content="Kulp — Find the commit that broke it">
+<meta property="og:description" content="Issue to failing test, culprit commit, and verified fix — with every commit tested and nothing posted without approval.">
+<meta property="og:image" content="https://nishanth1812.github.io/Kulp/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+/* Black on white. The only colours are git's own: green for passes/added, red for fails/removed. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --panel: #f5f5f5;
+  --ink: #1a1a1a;
+  --quiet: #616161;
+  --rule: #dcdcdc;
+  --rule-strong: #b8b8b8;
+  --pass: #1a7f37;
+  --fail: #cf222e;
+  --added: #e3f6e7;
+  --added-n: #c5ebcd;
+  --removed: #fdecec;
+  --removed-n: #f8d2d2;
+  --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1b1b;
+    --panel: #252525;
+    --ink: #ededed;
+    --quiet: #a6a6a6;
+    --rule: #3a3a3a;
+    --rule-strong: #555555;
+    --pass: #4cc26a;
+    --fail: #ff6f69;
+    --added: #1c3323;
+    --added-n: #24492f;
+    --removed: #3d2222;
+    --removed-n: #592c2c;
+  }
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.6 var(--sans);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--quiet); text-underline-offset: .2em; }
+a:hover { text-decoration-color: currentColor; text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 3px; }
+code, pre, .diff { font-family: var(--mono); font-variant-ligatures: none; }
+
+.wrap { max-width: 72rem; margin: 0 auto; padding: 0 1.5rem; }
+
+/* Header matching Kulp's own review app bar */
+.top { border-bottom: 1px solid var(--rule); }
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 4rem;
+}
+.brand-left { display: flex; align-items: center; gap: 1rem; }
+.logo { display: block; height: 1.7rem; }
+.tagline-pill {
+  font: 500 .78rem/1 var(--mono);
+  color: var(--quiet);
+  padding-left: 1rem;
+  border-left: 1px solid var(--rule);
+}
+.nav { display: flex; align-items: center; gap: 1.4rem; font-size: .9rem; }
+.nav a { text-decoration: none; color: var(--quiet); }
+.nav a:hover { color: var(--ink); }
+.nav .btn-gh {
+  color: var(--bg);
+  background: var(--ink);
+  padding: .42rem .9rem;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.nav .btn-gh:hover { opacity: .88; color: var(--bg); }
+
+/* Hero + Interactive Bisect Trail */
+.hero {
+  padding: 3.25rem 0 2.75rem;
+  border-bottom: 1px solid var(--rule);
+}
+.hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1.5rem 2.5rem;
+  margin-bottom: 2.25rem;
+}
+h1 {
+  margin: 0 0 .7rem;
+  font-size: clamp(2.1rem, 4.4vw, 3.15rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -.035em;
+  max-width: 24ch;
+}
+.deck {
+  margin: 0;
+  max-width: 58ch;
+  color: var(--quiet);
+  font-size: 1.04rem;
+}
+.cli-pill {
+  flex: 0 1 auto;
+  max-width: 100%;
+  padding: .75rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  font: .84rem/1.4 var(--mono);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.cli-pill .p { color: var(--quiet); margin-right: .4rem; user-select: none; }
+
+/* Interactive Bisect Bench */
+.bench {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.bench-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem 1rem;
+  padding: .8rem 1.25rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule);
+  font-size: .85rem;
+}
+.bench-head .issue-ref { font-family: var(--mono); font-weight: 600; }
+.bench-head .issue-title { color: var(--quiet); }
+.trail-box { padding: 1.5rem 1.5rem 1.15rem; border-bottom: 1px solid var(--rule); }
+.trail {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  margin: 0;
+  padding: .4rem 0;
+  overflow-x: auto;
+}
+.trail li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 0 2.5rem;
+}
+.trail li:first-child { flex: 0 0 auto; }
+.trail li::before {
+  content: "";
+  flex: 1;
+  height: 2px;
+  min-width: .75rem;
+  background: var(--pass);
+}
+.trail li.after::before { background: var(--fail); }
+.trail li:first-child::before { display: none; }
+.node-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.node-btn::before {
+  content: "";
+  width: .95rem;
+  height: .95rem;
+  border: 2.5px solid var(--pass);
+  border-radius: 50%;
+  background: var(--bg);
+}
+.trail .bad .node-btn::before { border-color: var(--fail); background: var(--fail); }
+.trail .skip .node-btn::before { border: 2px dashed var(--quiet); background: var(--bg); }
+.trail .culprit .node-btn {
+  width: 2.35rem;
+  height: 2.35rem;
+  border-color: var(--fail);
+}
+.trail .culprit .node-btn::before { width: 1.15rem; height: 1.15rem; }
+.node-btn[aria-pressed="true"] {
+  background: var(--panel);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.trail-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: .45rem;
+  font: .8rem/1.35 var(--mono);
+  color: var(--quiet);
+}
+.trail-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.4rem;
+  margin-top: .95rem;
+  font-size: .8rem;
+  color: var(--quiet);
+}
+.lg { display: inline-flex; align-items: center; gap: .45rem; }
+.lg i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; }
+.lg .i-pass { border: 2px solid var(--pass); }
+.lg .i-skip { border: 2px dashed var(--quiet); }
+.lg .i-fail { background: var(--fail); }
+.lg .i-culp { background: var(--fail); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--fail); }
+
+/* Commit readout strip */
+.readout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, .9fr);
+  gap: 1.5rem;
+  padding: 1.15rem 1.5rem;
+  background: var(--panel);
+  align-items: start;
+}
+.readout > * { min-width: 0; }
+.r-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; margin-bottom: .35rem; }
+.r-sha { font: 600 .9rem/1 var(--mono); }
+.r-step { font: .76rem/1 var(--mono); color: var(--quiet); }
+.r-badge {
+  font: 600 .72rem/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: .22rem .5rem;
+  border-radius: 4px;
+  border: 1px solid var(--rule-strong);
+}
+.r-badge.pass { color: var(--pass); border-color: var(--pass); }
+.r-badge.fail { color: var(--fail); border-color: var(--fail); }
+.r-badge.culprit { background: var(--fail); color: #fff; border-color: var(--fail); }
+.r-msg { margin: 0 0 .35rem; font-weight: 600; }
+.r-note { margin: 0; font-size: .9rem; color: var(--quiet); }
+.r-out {
+  margin: 0;
+  padding: .75rem .9rem;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  font: .78rem/1.55 var(--mono);
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+/* Main content sections */
+section {
+  padding: 3.5rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+section:last-of-type { border-bottom: 0; }
+h2 {
+  margin: 0 0 .65rem;
+  font-size: 1.45rem;
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+.sub { margin: 0 0 1.75rem; max-width: 60ch; color: var(--quiet); }
+
+/* Real diff + checks layout (echoing Kulp's own review page) */
+.review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(17rem, .85fr);
+  gap: 2.5rem;
+  align-items: start;
+}
+.review-grid > * { min-width: 0; }
+.file-box {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.file-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .5rem 1rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule);
+  font: 500 .8rem/1.4 var(--mono);
+}
+.file-head span:last-child { color: var(--quiet); }
+.diff-scroll { overflow-x: auto; }
+.diff { width: 100%; border-collapse: collapse; font-size: .8rem; line-height: 1.62; }
+.diff td { padding: 0 .85rem; white-space: pre; }
+.diff .n {
+  width: 1%;
+  min-width: 2.5rem;
+  padding: 0 .5rem;
+  text-align: right;
+  color: var(--quiet);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.diff .add { background: var(--added); }
+.diff .add .n { background: var(--added-n); color: var(--ink); }
+.diff .del { background: var(--removed); }
+.diff .del .n { background: var(--removed-n); color: var(--ink); }
+.diff .hunk { background: var(--panel); color: var(--quiet); }
+
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+  font-size: .92rem;
+}
+.checks li {
+  display: flex;
+  gap: .7rem;
+  padding: .75rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.checks .mk { flex: none; font: 700 .95rem/1.4 var(--mono); width: 1rem; }
+.mk-pass { color: var(--pass); }
+.mk-fail { color: var(--fail); }
+.checks .quiet { display: block; font-size: .82rem; color: var(--quiet); margin-top: .15rem; }
+
+.shot-frame {
+  margin: 2rem 0 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.shot-frame img { display: block; width: 100%; height: auto; }
+.shot-frame figcaption {
+  padding: .7rem 1rem;
+  border-top: 1px solid var(--rule);
+  font-size: .84rem;
+  color: var(--quiet);
+}
+
+/* Exit codes & Setup split */
+.two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 3rem;
+  align-items: start;
+}
+.two-col > * { min-width: 0; }
+table.codes {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .92rem;
+}
+table.codes th, table.codes td {
+  text-align: left;
+  padding: .7rem .85rem .7rem 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+table.codes th {
+  font: 600 .74rem/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--quiet);
+  border-bottom: 1.5px solid var(--ink);
+}
+.code-num {
+  font: 600 .92rem/1.4 var(--mono);
+  white-space: nowrap;
+}
+.code-0 { color: var(--pass); }
+.code-2 { color: var(--quiet); }
+.code-1 { color: var(--fail); }
+
+pre.cmd-block {
+  margin: 0;
+  padding: 1rem 1.15rem;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  overflow-x: auto;
+  font: .83rem/1.7 var(--mono);
+}
+.cm { color: var(--quiet); }
+.limits {
+  margin: 1.25rem 0 0;
+  padding-left: 1.15rem;
+  color: var(--quiet);
+  font-size: .9rem;
+}
+.limits li { margin-bottom: .45rem; }
+
+footer {
+  border-top: 1px solid var(--rule);
+  padding: 2rem 0 3rem;
+  font-size: .88rem;
+  color: var(--quiet);
+}
+.foot-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .75rem 2rem;
+}
+.foot-links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+
+@media (max-width: 56rem) {
+  .readout, .review-grid, .two-col { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 36rem) {
+  .tagline-pill { display: none; }
+  .nav a:not(.btn-gh) { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <div class="brand-left">
+      <a href="./" aria-label="Kulp home">
+        <svg class="logo" viewBox="4 1 118 58" role="img" aria-label="Kulp">
+          <g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor">
+            <path d="M12 6v36M12 28 30 13M12 28l19 14"/>
+            <path d="M43 14v16a11 11 0 0 0 22 0V14M65 30v12M78 6v36M91 14v40"/>
+            <circle cx="104" cy="28" r="13"/>
+            <circle cx="12" cy="28" r="6.5" fill="var(--fail)" stroke="none"/>
+          </g>
+        </svg>
+      </a>
+      <span class="tagline-pill">Find the commit that broke it.</span>
+    </div>
+    <nav class="nav" aria-label="Primary">
+      <a href="#trail">Bisect trail</a>
+      <a href="#evidence">Evidence</a>
+      <a href="#setup">Setup</a>
+      <a class="btn-gh" href="https://github.com/Nishanth1812/Kulp">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="hero" id="trail">
+    <div class="wrap">
+      <div class="hero-top">
+        <div>
+          <h1>Find the commit that broke it.</h1>
+          <p class="deck">Kulp turns a GitHub issue on a Python repository into a failing test, runs a Docker-isolated bisect to pinpoint the culprit commit (or admits it is unsure), and proposes a fix that passes the suite. Nothing is posted without your approval.</p>
+        </div>
+        <div class="cli-pill"><span class="p">$</span>uv run --env-file .env kulp run https://github.com/OWNER/REPO/issues/123</div>
+      </div>
+
+      <div class="bench">
+        <div class="bench-head">
+          <div><span class="issue-ref">o/durations#1</span> &middot; <span class="issue-title">parse_duration fails on combined values like 1h30m</span></div>
+          <span style="font-family:var(--mono);font-size:.78rem;color:var(--quiet)">9 of 213 commits tested &middot; click any commit</span>
+        </div>
+
+        <div class="trail-box">
+          <ol class="trail" role="group" aria-label="Commits tested during bisect">
+            <li class="good"><button type="button" class="node-btn" data-idx="0" aria-pressed="false" aria-label="Release 2.3.0, passed"></button></li>
+            <li class="good"><button type="button" class="node-btn" data-idx="1" aria-pressed="false" aria-label="Commit 19c4b0e, passed"></button></li>
+            <li class="good"><button type="button" class="node-btn" data-idx="2" aria-pressed="false" aria-label="Commit 6d18a91, passed"></button></li>
+            <li class="skip"><button type="button" class="node-btn" data-idx="3" aria-pressed="false" aria-label="Commit 4b9e22c, skipped"></button></li>
+            <li class="good"><button type="button" class="node-btn" data-idx="4" aria-pressed="false" aria-label="Commit 8f2d11a, passed"></button></li>
+            <li class="bad culprit"><button type="button" class="node-btn" data-idx="5" aria-pressed="true" aria-label="Commit a07adc3eb1cb, culprit commit"></button></li>
+            <li class="bad after"><button type="button" class="node-btn" data-idx="6" aria-pressed="false" aria-label="Commit c310f8a, failed"></button></li>
+            <li class="bad after"><button type="button" class="node-btn" data-idx="7" aria-pressed="false" aria-label="Commit 9e41bc7, failed"></button></li>
+            <li class="bad after"><button type="button" class="node-btn" data-idx="8" aria-pressed="false" aria-label="Release 2.5.0, failed"></button></li>
+          </ol>
+          <div class="trail-ends">
+            <span>Release 2.3.0 &middot; passes</span>
+            <span>Release 2.5.0 &middot; fails</span>
+          </div>
+          <div class="trail-legend">
+            <span class="lg"><i class="i-pass"></i>Passes test</span>
+            <span class="lg"><i class="i-skip"></i>Skipped (unbuildable)</span>
+            <span class="lg"><i class="i-fail"></i>Fails test</span>
+            <span class="lg"><i class="i-culp"></i>Confirmed culprit</span>
+          </div>
+        </div>
+
+        <div class="readout" aria-live="polite">
+          <div>
+            <div class="r-meta">
+              <span class="r-sha" id="r-sha">a07adc3eb1cb</span>
+              <span class="r-badge culprit" id="r-badge">Culprit</span>
+              <span class="r-step" id="r-step">Confirmed at step 9 of 9</span>
+            </div>
+            <p class="r-msg" id="r-msg">Simplify parse_duration</p>
+            <p class="r-note" id="r-note">The rewrite keeps everything except the last character as the number, so "1h30m" becomes "1h30", which is not an integer. Passes on parent 8f2d11a and when reverted.</p>
+          </div>
+          <pre class="r-out" id="r-out">tests/test_kulp_1.py::test_kulp_issue FAILED
+ValueError: invalid literal for int() with base 10: '1h30'
+Changed: durations/__init__.py:8 (parse_duration)</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section id="evidence">
+    <div class="wrap">
+      <h2>Every claim carries its proof</h2>
+      <p class="sub">Before Kulp touches GitHub, you inspect the culprit commit, the reproduction test, the proposed patch, and which model wrote each piece. Approving posts the comment or opens a draft pull request.</p>
+
+      <div class="review-grid">
+        <div class="file-box">
+          <div class="file-head">
+            <span>durations/__init__.py</span>
+            <span>Proposed fix (tested in Docker)</span>
+          </div>
+          <div class="diff-scroll">
+            <table class="diff">
+              <tr class="hunk"><td class="n"></td><td class="n"></td><td>@@ -7,10 +7,16 @@</td></tr>
+              <tr><td class="n">7</td><td class="n">7</td><td></td></tr>
+              <tr><td class="n">8</td><td class="n">8</td><td> def parse_duration(text: str) -&gt; int:</td></tr>
+              <tr><td class="n">9</td><td class="n">9</td><td>     """The number of seconds in `text`, such as "1h30m"."""</td></tr>
+              <tr class="del"><td class="n">10</td><td class="n"></td><td>-    number, unit = text[:-1], text[-1:]</td></tr>
+              <tr class="del"><td class="n">11</td><td class="n"></td><td>-    if not number or unit not in UNITS:</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">10</td><td>+    import re</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">11</td><td>+    parts = re.findall(r"(\d+)([hms])", text)</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">12</td><td>+    if not parts:</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">13</td><td>+        raise ValueError(f"not a duration: {text!r}")</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">14</td><td>+    reconstructed = "".join(pair[0] + pair[1] for pair in parts)</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">15</td><td>+    if reconstructed != text:</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">16</td><td>+        raise ValueError(f"not a duration: {text!r}")</td></tr>
+              <tr class="del"><td class="n">13</td><td class="n"></td><td>-    return int(number) * UNITS[unit]</td></tr>
+              <tr class="add"><td class="n"></td><td class="n">19</td><td>+    return sum(int(number) * UNITS[unit] for number, unit in parts)</td></tr>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin:0 0 .8rem;font-size:1.05rem">Verification checks</h3>
+          <ul class="checks">
+            <li><span class="mk mk-fail">&times;</span><div>The new test failed on <code>585406ca469f</code><span class="quiet">ValueError: invalid literal for int() with base 10: '1h30'</span></div></li>
+            <li><span class="mk mk-pass">&check;</span><div>Passes just before the culprit, and with it undone</div></li>
+            <li><span class="mk mk-pass">&check;</span><div>The new test passed with the proposed fix</div></li>
+            <li><span class="mk mk-pass">&check;</span><div>The project's existing test suite passed with the fix</div></li>
+          </ul>
+          <p style="margin-top:1.1rem;font-size:.9rem;color:var(--quiet)">If Kulp cannot confirm the culprit with confidence, it exits with code <code>2</code> and prints the reproduction test plus any unconfirmed suspect instead of guessing.</p>
+        </div>
+      </div>
+
+      <figure class="shot-frame">
+        <img src="review-page.png" alt="Kulp local review page showing the bisect trail, explanation, checks sidebar, and unified diff">
+        <figcaption>The local approval page served by <code>kulp serve</code>. Progress streams to stderr during CLI runs; stdout carries only the final answer.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="setup">
+    <div class="wrap two-col">
+      <div>
+        <h2>Exit-code contract</h2>
+        <p class="sub" style="margin-bottom:1.25rem">Designed for scripts and humans alike. Uncertain runs never pretend to be confirmed fixes.</p>
+        <table class="codes">
+          <thead>
+            <tr><th scope="col">Exit</th><th scope="col">Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="code-num code-0">0</td><td>Culprit commit confirmed; prints the commit, failing test, explanation, and a verified fix if one passed.</td></tr>
+            <tr><td class="code-num code-2">2</td><td>No confirmed answer: could not reproduce, or reproduced without confirming a single culprit commit.</td></tr>
+            <tr><td class="code-num code-1">1</td><td>Runtime or configuration error; stderr explains what failed.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <h2>Run locally</h2>
+        <p class="sub" style="margin-bottom:1.25rem">Requires Python 3.12, <a href="https://docs.astral.sh/uv/">uv</a>, and Docker running. Supports Groq, OpenRouter, or Gemini via <code>.env</code>.</p>
+        <pre class="cmd-block" tabindex="0"><code>uv sync --extra agent
+cp .env.example .env      <span class="cm"># set KULP_PROVIDER, KULP_MODEL, API key</span>
+
+<span class="cm"># Optional: save runs in Postgres for web review</span>
+uv run --env-file .env kulp db-setup
+
+<span class="cm"># Reproduce, bisect, and propose a fix</span>
+uv run --env-file .env kulp run https://github.com/OWNER/REPO/issues/123
+uv run --env-file .env kulp serve</code></pre>
+        <ul class="limits">
+          <li>Target repository code runs only inside Docker containers; checkouts and run images are removed when a run ends while cached <code>kulp-env</code> package layers stay for faster repeat runs.</li>
+          <li>Issue text and relevant code snippets are sent to your configured model provider (and traces to Langfuse if keys are set).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot-inner">
+    <div>Kulp &middot; Forensic bisect and fix verification for Python repositories</div>
+    <div class="foot-links">
+      <a href="https://github.com/Nishanth1812/Kulp">Repository</a>
+      <a href="https://github.com/Nishanth1812/Kulp/blob/main/docs/README.md">Documentation</a>
+      <a href="https://github.com/Nishanth1812/Kulp/blob/main/docs/brand/README.md">Brand guide</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+const commits = [
+  { sha: 'v2.3.0 (11a0c4e)', badge: 'Pass', cls: 'pass', step: 'Baseline good · step 1 of 9', msg: 'Release 2.3.0', note: 'Known-good boundary commit. The generated reproduction test for parse_duration("1h30m") passes cleanly inside Docker.', out: 'tests/test_kulp_1.py::test_kulp_issue PASSED\nparse_duration("1h30m") == 5400' },
+  { sha: '19c4b0e83a12', badge: 'Pass', cls: 'pass', step: 'Bisect probe · step 3 of 9', msg: 'Document ISO duration examples', note: 'Midpoint in the lower half passes; Kulp narrows the window forward toward Release 2.5.0.', out: 'tests/test_kulp_1.py::test_kulp_issue PASSED\nWindow narrowed: 106 -> 53 commits' },
+  { sha: '6d18a9170f44', badge: 'Pass', cls: 'pass', step: 'Bisect probe · step 5 of 9', msg: 'Add mypy strict checks to CI', note: 'Test still passes. Kulp reuses the cached kulp-env Docker layer when lockfiles match.', out: 'tests/test_kulp_1.py::test_kulp_issue PASSED\nWindow narrowed: 26 -> 13 commits' },
+  { sha: '4b9e22c1901b', badge: 'Skip', cls: '', step: 'Bisect probe · step 6 of 9', msg: 'WIP packaging metadata refactor', note: 'Commit could not be installed in the sandbox environment. Kulp marks it skipped (dashed ring) and probes an adjacent commit.', out: 'SKIPPED: editable install exited 1\nFalling back to neighbouring commit' },
+  { sha: '8f2d11a7c409', badge: 'Pass', cls: 'pass', step: 'Parent check · step 8 of 9', msg: 'Refactor format_duration edge cases', note: 'Immediate parent of a07adc3eb1cb passes the reproduction test, establishing the exact transition boundary.', out: 'tests/test_kulp_1.py::test_kulp_issue PASSED\nParent of suspect confirmed good' },
+  { sha: 'a07adc3eb1cb', badge: 'Culprit', cls: 'culprit', step: 'Confirmed at step 9 of 9', msg: 'Simplify parse_duration', note: 'The rewrite keeps everything except the last character as the number, so "1h30m" becomes "1h30", which is not an integer. Passes on parent 8f2d11a and when reverted.', out: "tests/test_kulp_1.py::test_kulp_issue FAILED\nValueError: invalid literal for int() with base 10: '1h30'\nChanged: durations/__init__.py:8 (parse_duration)" },
+  { sha: 'c310f8a002be', badge: 'Fail', cls: 'fail', step: 'Bisect probe · step 7 of 9', msg: 'Add negative duration error message', note: 'Fails with the same ValueError. Search moves earlier in history.', out: "tests/test_kulp_1.py::test_kulp_issue FAILED\nValueError: invalid literal for int() with base 10: '1h30'" },
+  { sha: '9e41bc73a551', badge: 'Fail', cls: 'fail', step: 'Bisect probe · step 4 of 9', msg: 'Drop Python 3.10 classifier', note: 'Fails with the same ValueError. Search moves earlier in history.', out: "tests/test_kulp_1.py::test_kulp_issue FAILED\nValueError: invalid literal for int() with base 10: '1h30'" },
+  { sha: 'v2.5.0 (585406c)', badge: 'Fail', cls: 'fail', step: 'Baseline bad · step 2 of 9', msg: 'Release 2.5.0', note: 'Reported failing revision. Reproduction test reproduces the issue cleanly before bisect begins.', out: "tests/test_kulp_1.py::test_kulp_issue FAILED\nValueError: invalid literal for int() with base 10: '1h30'" }
+];
+
+const btns = [...document.querySelectorAll('.node-btn')];
+function showCommit(idx) {
+  const c = commits[idx];
+  btns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === idx)));
+  document.getElementById('r-sha').textContent = c.sha;
+  const badge = document.getElementById('r-badge');
+  badge.textContent = c.badge;
+  badge.className = 'r-badge' + (c.cls ? ' ' + c.cls : '');
+  document.getElementById('r-step').textContent = c.step;
+  document.getElementById('r-msg').textContent = c.msg;
+  document.getElementById('r-note').textContent = c.note;
+  document.getElementById('r-out').textContent = c.out;
+}
+btns.forEach((b) => b.addEventListener('click', () => showCommit(Number(b.dataset.idx))));
+</script>
+</body>
+</html>
