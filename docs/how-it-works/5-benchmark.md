@@ -61,6 +61,18 @@ uv run python -m bench.collect build candidates.jsonl bench/kulpbench.jsonl
 
 `find` only reads GitHub. `build` needs Docker and no token. Refused candidates go to `bench/kulpbench.rejected.jsonl` with the reason. An outage is not a refusal: nothing is written, and the next run tries that candidate again.
 
+## First run
+
+114 candidates from 15 projects gave 3 cases, far short of the 30 to 50 planned. The cases are in `bench/kulpbench.jsonl` and none is checked by hand yet. Every refusal and its reason is in `bench/kulpbench.rejected.jsonl`.
+
+Most common reasons, counted once for each test tried:
+
+| Tests refused | Reason |
+|---|---|
+| 69 | The test cannot be judged on the code before the fix |
+| 55 | The test passes on no earlier release tried |
+| 29 | The test already passes before the fix |
+
 ## Limits
 
 - Whether a case is right depends partly on the code being measured, since the same search confirms it. This is why a person checks each one, and why some cases the search failed on are to be labelled by hand.
