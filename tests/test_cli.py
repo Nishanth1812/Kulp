@@ -20,6 +20,7 @@ RUN = "95ebc7e0a7d6424a96bf6c3680d689fe"
 def ready(monkeypatch):
     """Settings in place, and no sandbox server or run behind the command."""
     names = ("KULP_WORKDIR", "KULP_CONTEXT_CHARS", "KULP_ATTEMPTS", "GITHUB_TOKEN", "DATABASE_URL", "KULP_WEB_URL")
+    names += ("DATABASE_URL_UNPOOLED",)
     names += ("GITHUB_STEP_SUMMARY",)  # set in CI, where these tests also run
     for name in names:
         monkeypatch.delenv(name, raising=False)
@@ -177,13 +178,14 @@ def test_db_setup_without_an_address_says_so(monkeypatch, capsys):
     assert "DATABASE_URL is not set" in capsys.readouterr().err and done == []
 
 
-def test_db_setup_never_prints_the_address(monkeypatch, capsys):
+@pytest.mark.parametrize("name", ["DATABASE_URL", "DATABASE_URL_UNPOOLED"])
+def test_db_setup_never_prints_the_address(monkeypatch, capsys, name):
     url = "postgres://user:secret@host/db"
     database(monkeypatch, fails=f'missing "=" after "{url}"')
-    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv(name, url)
     assert cli.main(["db-setup"]) == 1
     err = capsys.readouterr().err
-    assert "secret" not in err and "DATABASE_URL" in err
+    assert "secret" not in err and name in err
 
 
 def test_a_run_with_a_database_is_saved_and_says_how_to_go_on(monkeypatch, capsys):
@@ -312,6 +314,19 @@ def test_values_pasted_with_a_new_line_still_work(monkeypatch):
     monkeypatch.setattr(cli.github_mcp, "GitHub", lambda target: target)
     assert cli.main(["resume", RUN]) == 0
     assert addresses == ["postgres://h/db?sslmode=require"] and calls[0][1].github() == "server with tok|"
+
+
+@pytest.mark.parametrize("direct,used", [("postgres://direct", "postgres://direct"), ("", "postgres://pooled")])
+def test_the_tables_are_made_over_a_direct_connection_when_there_is_one(monkeypatch, direct, used):
+    # Neon and others hand out two addresses, and say to change the schema past the pooler.
+    done = database(monkeypatch)
+    opened = []
+    saver = Mock()
+    monkeypatch.setattr(cli, "open_checkpointer", lambda url: opened.append(url) or nullcontext(saver))
+    monkeypatch.setenv("DATABASE_URL", "postgres://pooled")
+    monkeypatch.setenv("DATABASE_URL_UNPOOLED", direct)
+    assert cli.main(["db-setup"]) == 0
+    assert done == [f"runs at {used}"] and opened == [used] and saver.setup.called
 
 
 def test_resume_of_an_unapproved_run_exits_1(monkeypatch, capsys):

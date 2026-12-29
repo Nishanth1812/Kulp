@@ -13,7 +13,7 @@ git push origin v0.4.0
 
 1. Create a project at [neon.com](https://neon.com). Note its region.
 2. In **Connect**, turn **Connection pooling** on and copy the string. Its host name contains `-pooler`.
-3. Put it in your local `.env` as `DATABASE_URL`, then create the tables:
+3. Put it in your local `.env` as `DATABASE_URL`. Turn pooling off, copy that string too and put it in as `DATABASE_URL_UNPOOLED`: schema changes go over the direct address. Or let `neon env pull` write both. Then create the tables:
 
 ```
 uv run --extra agent --env-file .env kulp db-setup
