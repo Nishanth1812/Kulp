@@ -10,7 +10,7 @@
   },
   "functions": {
     "app.py": {
-      "excludeFiles": "{tests/**,evals/**,docs/**,scripts/**,deploy/**,site/**,.github/**}"
+      "excludeFiles": "{tests/**,evals/**,bench/**,docs/**,scripts/**,deploy/**,site/**,.github/**}"
     }
   }
 }

@@ -51,7 +51,7 @@ def test_the_host_installs_only_what_the_page_needs():
 def test_the_host_leaves_out_only_what_the_page_does_not_read():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     left_out = config["functions"]["app.py"]["excludeFiles"].strip("{}").split(",")
-    assert {"tests/**", "docs/**", "evals/**"} <= set(left_out)
+    assert {"tests/**", "docs/**", "evals/**", "bench/**"} <= set(left_out)
     assert not any(pattern.startswith(("src", "app", "**")) for pattern in left_out)
 
 
