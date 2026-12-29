@@ -73,6 +73,29 @@ def test_only_the_touched_tests_are_kept_with_what_they_need():
     compile(code, "test_kulp_bench.py", "exec")
 
 
+def test_imports_that_only_the_removed_tests_needed_are_dropped():
+    code = """from __future__ import annotations
+import os
+import a.b
+from pkg import NEW, used, by_fixture_name
+from other import *
+from x import y as z
+
+def test_old():
+    NEW, os, z
+
+def test_new(by_fixture_name):
+    used(a.b)
+"""
+    kept = only_tests(code, ["test_new"]).splitlines()
+    assert [line for line in kept if line.startswith(("from ", "import "))] == [
+        "from __future__ import annotations",
+        "import a.b",
+        "from pkg import used, by_fixture_name",
+        "from other import *",
+    ]
+
+
 UNITTEST = """from unittest import TestCase
 
 class AdjacentTests(TestCase):

@@ -55,6 +55,29 @@ def touched_tests(before: str | None, after: str | None) -> list[str]:
     return [name for name, tree in new.items() if old.get(name) != tree]
 
 
+def _drop_unused_imports(tree: ast.Module) -> None:
+    """An import that only a removed test needed can fail on older code, and take the whole file with it."""
+    # shortcut: by name only, so a fixture imported to apply itself is lost; the fix's test then fails to confirm
+    used = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            used.add(node.id)
+        elif isinstance(node, ast.arg):  # a fixture is asked for by argument name
+            used.add(node.arg)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):  # usefixtures, "Type" hints
+            used.add(node.value)
+    body = []
+    for node in tree.body:
+        if isinstance(node, ast.Import | ast.ImportFrom) and getattr(node, "module", None) != "__future__":
+            node.names = [
+                one for one in node.names if one.name == "*" or (one.asname or one.name.split(".")[0]) in used
+            ]
+            if not node.names:
+                continue
+        body.append(node)
+    tree.body = body
+
+
 def only_tests(code: str, keep: list[str]) -> str:
     """`code` without its other tests, which may use things older commits do not have."""
 
@@ -66,6 +89,7 @@ def only_tests(code: str, keep: list[str]) -> str:
     for node in tree.body:
         if isinstance(node, ast.ClassDef):  # never removed: another class may be built on it
             node.body = [one for one in node.body if wanted(one, f"{node.name}::")] or [ast.Pass()]
+    _drop_unused_imports(tree)
     return ast.unparse(tree) + "\n"
 
 
