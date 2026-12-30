@@ -44,6 +44,12 @@ Each test the fix added or changed is tried on its own, up to four. A fix often 
 
 The rest of the test file is cut away, along with imports only the cut tests used. Otherwise a name that older code does not have stops the whole file from loading.
 
+## Cases the search could only suspect
+
+A search can find a commit where the test flips and still be unable to confirm it: undoing that commit on the latest code conflicts, or does not bring the pass back. These are the failures the plan says to label by hand, so they are kept, marked `"confirmed": false`, and only the hand check holds them.
+
+One kind is refused outright. If the suspect changes only documents, such as a README, it cannot have broken anything. The test flipped because packages are picked by the commit's date and a dependency changed between the two. One `requests` case was removed for this, and Kulp itself no longer names such a commit as a suspect.
+
 ## Keeping the answer out
 
 A case is worth nothing if the issue gives the answer away.
@@ -143,4 +149,4 @@ Most common reasons, counted once for each test tried:
 - A project whose tests need a package the sandbox does not install cannot give a case. It reads `pyproject.toml` and the usual `requirements` files, not `tox.ini`, `noxfile.py` or Poetry's own lists.
 - Only the newest 300 merged fixes of each project are searched.
 - The bug title and body are read as they are today. Edits made after the fix are only caught if they name a commit or pull request.
-- The sandbox installer was improved after the first run showed it failing on some of these projects (`requests`, `attrs`, `arrow`). That was Kulp being changed by looking at benchmark projects, so results on them may flatter it a little.
+- The sandbox installer was improved after the first run showed it failing on some of these projects (`requests`, `attrs`, `arrow`). That was Kulp being changed by looking at benchmark projects, so results on them may flatter it a little. The same is true of the documents-only rule.
