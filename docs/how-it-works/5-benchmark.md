@@ -2,7 +2,7 @@
 
 **Goal:** real numbers, including how close a weak model gets to a strong one.
 
-**Built:** the collector and checker for KulpBench (the set of known regressions), three baselines, the runner and the SWT-bench predictions.
+**Built:** the collector and checker for KulpBench (the set of known regressions), three baselines, the runner, the report and the SWT-bench predictions.
 
 ## What a case is
 
@@ -94,6 +94,27 @@ uv run python -m bench.swt bench/results/swt-predictions.jsonl --limit 3
 ```
 
 The harness needs a large Linux machine (its README asks for 8 CPUs, 16 GB of memory and 120 GB of disk).
+
+## The numbers
+
+[bench/report.py](../../bench/report.py) turns a results file into the tables, and nothing else goes into them.
+
+```bash
+uv run python -m bench.report bench/results/kulpbench.jsonl --weak <provider:model> --strong <provider:model>
+```
+
+| Number | Meaning |
+|---|---|
+| Reproduced | Share of cases whose test fails before the fix and passes with it |
+| Wrong reproduction | Share where a test was offered that does not do that |
+| Right commit | Share where the breaking commit was named |
+| Wrong commit | Share where another commit was named. Saying "not sure" counts in neither |
+| Builds recovered | Of the commits that do not install today, the share that install as of their date |
+| Cost per issue | Mean cost of a case, from Langfuse; $0 for a free model |
+
+Outages and rate limits are left out of every number. The weak model is compared with the strong one only on cases both finished, and the target is: reproduced and right commit within 10 points, wrong commit no higher.
+
+With 30 to 50 cases, 10 points is only 3 to 5 cases, and with fewer it is less than that. The models may also have seen these public projects in training.
 
 ## Running it
 
