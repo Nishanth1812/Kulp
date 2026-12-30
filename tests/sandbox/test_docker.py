@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -314,6 +315,53 @@ def test_checkout_sees_commits_made_after_the_first_clone(tmp_path, repo):
     checkout(str(repo), "HEAD", tmp_path / "work")
     second = commit_file(repo, b"two\n")
     assert checkout(str(repo), "HEAD", tmp_path / "work").commit == second
+
+
+def cloning(before):
+    """subprocess.run, with `before(argv)` called first whenever a mirror is about to be cloned."""
+
+    def run(argv, **kwargs):
+        if "--mirror" in argv:
+            before(argv)
+        return subprocess.run(argv, **kwargs)
+
+    return run
+
+
+def test_checkout_does_not_use_a_mirror_another_process_is_still_cloning(tmp_path, repo):
+    other = []
+
+    def meanwhile(argv):  # a second checkout starts while the first one is half way through cloning
+        Path(argv[-1]).mkdir(parents=True)
+        (Path(argv[-1]) / "half").write_text("")
+        other.append(checkout(repo.as_uri(), "HEAD", tmp_path / "work"))
+        shutil.rmtree(argv[-1])  # the first clone carries on
+
+    ws = checkout(repo.as_uri(), "HEAD", tmp_path / "work", run=cloning(meanwhile))
+    assert ws.commit == other[0].commit == git(repo, "rev-parse", "HEAD")
+
+
+def test_checkout_uses_the_mirror_another_process_finished_first(tmp_path, repo):
+    other = []
+
+    def meanwhile(argv):
+        other.append(checkout(repo.as_uri(), "HEAD", tmp_path / "work"))
+
+    ws = checkout(repo.as_uri(), "HEAD", tmp_path / "work", run=cloning(meanwhile))
+    assert ws.commit == other[0].commit
+    assert len(list((tmp_path / "work" / "mirrors").iterdir())) == 1  # nothing left over
+
+
+def test_checkout_recovers_from_a_clone_that_was_cut_off(tmp_path, repo):
+    def cut_off(argv):
+        Path(argv[-1]).mkdir(parents=True)
+        (Path(argv[-1]) / "half").write_text("")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        checkout(repo.as_uri(), "HEAD", tmp_path / "work", run=cloning(cut_off))
+    ws = checkout(repo.as_uri(), "HEAD", tmp_path / "work")
+    assert ws.commit == git(repo, "rev-parse", "HEAD")
 
 
 def test_checkout_leaves_no_trace_of_this_machine(tmp_path, repo):

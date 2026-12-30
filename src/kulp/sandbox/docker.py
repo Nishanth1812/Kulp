@@ -119,6 +119,21 @@ def _checked_id(workspace_id: str) -> str:
     return workspace_id
 
 
+def _mirror(run: Callable, repo_url: str, mirror: Path) -> None:
+    """Clone beside where the mirror belongs and move it there whole, so nobody ever sees part of one."""
+    part = mirror.with_name(f"{mirror.name}.{uuid.uuid4().hex[:8]}")
+    try:
+        _git(run, "clone", "--mirror", "--", repo_url, str(part))
+        try:
+            part.rename(mirror)
+        except OSError:
+            if not mirror.exists():  # anything but another process having got there first
+                raise
+    finally:
+        if part.exists():
+            shutil.rmtree(part, onexc=_force)
+
+
 def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subprocess.run) -> Workspace:
     """Put one commit of a repository in its own folder.
 
@@ -131,7 +146,7 @@ def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subproce
     if not source.is_dir():
         source = workdir / "mirrors" / hashlib.sha256(repo_url.encode()).hexdigest()[:16]
         if not source.exists():
-            _git(run, "clone", "--mirror", "--", repo_url, str(source))
+            _mirror(run, repo_url, source)
         elif not re.fullmatch(r"[0-9a-f]{40}", commit) or _call(
             run, ["git", "-C", str(source), "cat-file", "-e", commit]
         )[0]:  # a name such as HEAD may have moved, and a missing commit may be new
