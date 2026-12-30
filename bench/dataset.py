@@ -1,4 +1,4 @@
-"""The benchmark's cases. One is kept only if running the fix's test confirms the commit that broke it."""
+"""The benchmark's cases. One is kept only if the fix's test passes just before a commit and fails at it."""
 
 import re
 from collections.abc import Callable
@@ -27,6 +27,7 @@ class Entry(BaseModel):
     test: ReproTest  # the fix's test, never shown to any system
     as_of: str  # when the fix's pull request was opened: nothing written later may be read
     verified_by_hand: bool = False
+    confirmed: bool = True  # False: undoing the culprit did not show it, so only the hand check holds it
 
 
 def leaks_answer(issue_text: str, entry: Entry) -> bool:
@@ -62,14 +63,14 @@ def build_entry(candidate: dict, evaluate_factory: Callable) -> Entry | str:
     found = bisect(repo_dir, good, head, evaluate)
     if found.culprit is None:
         return f"the search found no commit: {found.reason}"
-    ok, why, _ = confirm(repo_dir, head, found.culprit, evaluate)
-    if not ok:
+    ok, why, suspect = confirm(repo_dir, head, found.culprit, evaluate)
+    if not (ok or suspect):
         return f"the culprit is not confirmed ({found.culprit[:12]}): {why}"
 
     named = PR_IN_SUBJECT.search(subject(repo_dir, found.culprit))
     kept = {name: candidate[name] for name in ("id", "issue_url", "head_sha", "fix_sha", "fix_pr", "test", "as_of")}
     number = int(named[1] or named[2]) if named else None
-    entry = Entry(**kept, culprit_sha=found.culprit, culprit_pr=number)
+    entry = Entry(**kept, culprit_sha=found.culprit, culprit_pr=number, confirmed=ok)
     if leaks_answer(candidate["issue_text"], entry):
         return "the issue already names the culprit or the fix"
     return entry

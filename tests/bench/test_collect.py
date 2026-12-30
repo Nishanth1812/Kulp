@@ -336,6 +336,39 @@ def test_each_new_test_is_tried_alone(tmp_path, fixed):
     assert "def test_new" in entry.test.code and "test_never" not in entry.test.code and not rejected.exists()
 
 
+class UndoFails(Case):
+    """Undoing the suspect does not make `test_stuck` pass."""
+
+    def factory(self, case):
+        evaluate = super().factory(case)
+
+        def check(sha, cap_date=None):
+            if cap_date and "test_stuck" in case["test"]["code"]:
+                return "bad"
+            return evaluate(sha, cap_date)
+
+        return check
+
+
+@pytest.mark.parametrize(
+    "tests, kept, confirmed",
+    [
+        (("test_stuck", "test_new"), "test_new", True),  # a confirmed one beats an earlier suspect
+        (("test_stuck", "test_never"), "test_stuck", False),
+    ],
+)
+def test_a_confirmed_test_is_preferred_to_an_unconfirmed_one(tmp_path, fixed, tests, kept, confirmed):
+    repo, shas = fixed
+    added = "".join(f"\ndef {name}():\n    pass\n" for name in tests)
+    (repo / "tests" / "test_a.py").write_text(f"def test_old():\n    pass\n{added}", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--amend", "--no-edit")
+    shas[2] = git(repo, "rev-parse", "HEAD")
+    out, rejected = run(tmp_path, UndoFails(fixed), candidate(fixed))
+    [entry] = [Entry(**line) for line in lines(out)]
+    assert f"def {kept}(" in entry.test.code and entry.confirmed is confirmed and not rejected.exists()
+
+
 def test_build_skips_what_it_has_already_settled(tmp_path, fixed):
     run(tmp_path, Case(fixed), candidate(fixed))
     again = Case(fixed)

@@ -191,17 +191,20 @@ def _case(candidate: dict, repo_dir: str, evaluate_factory: Callable) -> Entry |
         return "no test was added or changed"
     # One file only: the sandbox writes the test beside the original, under its own name.
     test_path = str(PurePosixPath(path).parent / "test_kulp_bench.py")
-    refusals = []
+    refusals, suspected = [], None
     # Each alone: a fix often adds a test for something that never worked beside the one for what broke.
     for one in names[:MAX_TESTS]:
         test = {"path": test_path, "code": only_tests(after, [one])}
         built = build_entry({**candidate, "repo_dir": repo_dir, "head_sha": head, "fix_sha": fix, "test": test},
                             evaluate_factory)  # fmt: skip
         if isinstance(built, Entry):
-            return built
-        log.info("  %s: %s", one, built)
-        refusals.append(f"{one}: {built}")
-    return "; ".join(refusals)
+            if built.confirmed:
+                return built
+            suspected = suspected or built  # another test may still give a confirmed one
+        else:
+            log.info("  %s: %s", one, built)
+            refusals.append(f"{one}: {built}")
+    return suspected or "; ".join(refusals)
 
 
 def build(candidates: Path, out: Path, clone: Callable, evaluate_factory: Callable) -> None:
@@ -221,7 +224,7 @@ def build(candidates: Path, out: Path, clone: Callable, evaluate_factory: Callab
             continue
         if isinstance(built, Entry):
             _add(out, built.model_dump_json())
-            log.info("  kept")
+            log.info("  kept%s", "" if built.confirmed else ", though undoing the suspect did not confirm it")
         else:
             row = {name: candidate[name] for name in ("id", "issue_url", "fix_sha", "fix_pr", "as_of")}
             _add(rejected, json.dumps({**row, "reason": built}))

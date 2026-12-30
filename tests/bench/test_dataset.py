@@ -142,10 +142,44 @@ def test_entry_rejected_if_the_search_finds_no_commit(history):
     assert built.startswith("the search found no commit")
 
 
-def test_entry_rejected_if_culprit_unconfirmed(history):
-    built = build_entry(candidate(history), evaluator(history, {"undone": "bad"}))
+@pytest.mark.parametrize("verdict", ["bad", "skip"])
+def test_suspect_is_kept_marked_when_only_undoing_it_shows_nothing(history, verdict):
+    built = build_entry(candidate(history), evaluator(history, {"undone": verdict}))
+    assert isinstance(built, Entry), built
+    assert built.culprit_sha == history[1][2]
+    assert built.confirmed is False and built.verified_by_hand is False
+
+
+def test_a_confirmed_entry_says_so(history):
+    assert build_entry(candidate(history), evaluator(history)).confirmed is True
+
+
+@pytest.mark.parametrize("commit, second", [(2, "good"), (2, "skip"), (1, "bad")])
+def test_entry_rejected_if_culprit_unconfirmed(history, commit, second):
+    """The search saw one thing at the suspect or just before it, and the check sees another."""
+    _, shas = history
+    steady, asked = evaluator(history), []
+
+    def flaky(case):
+        evaluate = steady(case)
+
+        def check(sha, cap_date=None):
+            if sha == shas[commit]:
+                asked.append(sha)
+                if len(asked) == 2:  # the first answer was the search's
+                    return second
+            return evaluate(sha, cap_date)
+
+        return check
+
+    built = build_entry(candidate(history), flaky)
     assert built.startswith("the culprit is not confirmed")
-    assert history[1][2][:12] in built  # a person labelling it by hand starts from the suspect
+    assert shas[2][:12] in built  # a person labelling it by hand starts from the suspect
+
+
+def test_an_unconfirmed_suspect_the_issue_names_is_refused(history):
+    case = candidate(history, issue_text="Broke in #12, I think")
+    assert "names the culprit or the fix" in build_entry(case, evaluator(history, {"undone": "bad"}))
 
 
 def test_entry_rejected_if_the_issue_gives_the_answer(history):
