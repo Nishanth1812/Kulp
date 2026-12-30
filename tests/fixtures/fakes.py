@@ -131,3 +131,30 @@ class MemoryStore:
     def mark(self, run_id: str, status: str, url: str = "") -> None:
         if row := self.rows.get(run_id):
             row.update(status=status, url=url)
+
+
+class RepoSandbox:
+    """A sandbox over a real repository: the test fails wherever state.txt says "broken"."""
+
+    def __init__(self, repo: Path, fail: str = "AssertionError", installs=lambda sha, dated: True):
+        self.repo, self.fail, self.installs = Path(repo), fail, installs
+        self.commits: dict[str, str] = {}
+        self.cap_dates, self.codes, self.removed = [], [], []
+
+    def checkout(self, repo_url: str, commit: str) -> Workspace:
+        sha = git(self.repo, "rev-parse", f"{commit}^{{commit}}")
+        workspace_id = f"w{len(self.commits)}"
+        self.commits[workspace_id] = sha
+        return Workspace(id=workspace_id, path=str(self.repo), commit=sha)
+
+    def install(self, workspace_id: str, cap_date: str | None = None) -> InstallResult:
+        self.cap_dates.append(cap_date)
+        return InstallResult(ok=self.installs(self.commits[workspace_id], cap_date is not None))
+
+    def run_test(self, workspace_id: str, path: str, code: str | None = None, timeout_s: int = 300) -> RunResult:
+        self.codes.append(code)
+        broken = git(self.repo, "show", f"{self.commits[workspace_id]}:state.txt") == "broken"
+        return RunResult(outcome="failed", exception_type=self.fail) if broken else RunResult(outcome="passed")
+
+    def remove(self, workspace_id: str) -> None:
+        self.removed.append(workspace_id)

@@ -52,6 +52,18 @@ A case is worth nothing if the issue gives the answer away.
 - A case is refused if the issue names the breaking commit or the fix, by hash or pull request number.
 - Issues already used to tune Kulp (the ones in `evals/`) are left out.
 
+## What Kulp is compared against
+
+[bench/baselines.py](../../bench/baselines.py) holds three simpler ways to do the job. Each answers on the same cases.
+
+| System | What it does | What the gap to Kulp shows |
+|---|---|---|
+| `plain_bisect` | `git bisect` with Kulp's own test, installing every commit with today's packages | What dating the packages adds |
+| `llm_rank` | Runs no test. The model shortlists commits by title and files changed, then compares the diffs of the last 10 | What running a test adds |
+| `bare` | Asks the model once for a test from the issue text, with no code, no checks and no retry | What everything around the model adds |
+
+`plain_bisect` and `llm_rank` start from the same known good release Kulp found. Where Kulp found none, they have nothing to search and that is recorded.
+
 ## Running it
 
 ```bash

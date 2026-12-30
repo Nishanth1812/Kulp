@@ -198,6 +198,22 @@ def commits_after(repo_dir: str, sha: str, head: str) -> int:
     return int(_run(repo_dir, "rev-list", "--count", f"{sha}..{head}", "--"))
 
 
+def summaries(repo_dir: str, good: str, head: str) -> list[tuple[str, str]]:
+    """The commits `head` has that `good` does not, oldest first: (hash, "short-hash title, files changed")."""
+    shown = _run(
+        repo_dir, "log", "--reverse", "--diff-merges=first-parent", "--format=%x01%H %s", "--numstat",
+        *PLAIN, f"{good}..{head}", "--",
+    )  # fmt: skip
+    found = []
+    for block in shown.split("\x01")[1:]:
+        title, *rows = block.strip().splitlines()
+        sha, _, words = title.partition(" ")
+        files = [row.split("\t")[-1] for row in rows if row.count("\t") == 2]
+        more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+        found.append((sha, f"{sha[:12]} {words} [{', '.join(files[:5])}{more}]"))
+    return found
+
+
 def diff(repo_dir: str, sha: str) -> str:
     """What the commit changed; for a merge, what it brought in."""
     return _run(repo_dir, "show", "--format=", "--diff-merges=first-parent", *PLAIN, sha, "--")[:MAX_DIFF]
