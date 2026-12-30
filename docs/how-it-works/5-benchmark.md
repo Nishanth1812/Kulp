@@ -2,7 +2,7 @@
 
 **Goal:** real numbers, including how close a weak model gets to a strong one.
 
-**Built so far:** the collector and checker for KulpBench, the set of known regressions. The baselines, the benchmark runner and the results are still to come.
+**Built:** the collector and checker for KulpBench (the set of known regressions), three baselines, the runner and the SWT-bench predictions.
 
 ## What a case is
 
@@ -63,6 +63,37 @@ A case is worth nothing if the issue gives the answer away.
 | `bare` | Asks the model once for a test from the issue text, with no code, no checks and no retry | What everything around the model adds |
 
 `plain_bisect` and `llm_rank` start from the same known good release Kulp found. Where Kulp found none, they have nothing to search and that is recorded.
+
+## Running the systems
+
+[bench/run.py](../../bench/run.py) runs one system over the cases and adds a line for each to a results file.
+
+```bash
+uv run python -m bench.run kulp bench/results/kulpbench.jsonl --max-cost 0
+uv run python -m bench.run plain_bisect bench/results/kulpbench.jsonl --max-cost 0
+uv run python -m bench.run llm_rank bench/results/kulpbench.jsonl --max-cost 0
+uv run python -m bench.run bare bench/results/kulpbench.jsonl --max-cost 0
+```
+
+The model is the one in the settings, so the same commands with another model add its lines beside the first. `kulp` goes first: the two git baselines start from its test and its good release. Without `--unverified`, only hand-checked cases are run.
+
+**Scoring.** A test counts as a reproduction only if it fails on every run before the fix and passes on every run with it, installed as of that day. Every system is scored this way, whatever it claims.
+
+**Stopping and resuming.** A finished case is never run again, so a stopped run carries on where it left off. An outage or a rate limit is written as such, not as an answer, and is tried again. Three in a row stop the run.
+
+**Money.** `--max-cost` is required. A free model costs nothing. For a paid one the cost is read from Langfuse, and the run stops if it cannot be read.
+
+**Build recovery.** For each commit Kulp installed as of its date, the runner also tries to install it with today's packages.
+
+## SWT-bench
+
+[bench/swt.py](../../bench/swt.py) writes Kulp's test for each instance of SWE-bench Lite whose project uses pytest, as a patch the [SWT-bench harness](https://github.com/logic-star-ai/swt-bench) can score. It takes only free models.
+
+```bash
+uv run python -m bench.swt bench/results/swt-predictions.jsonl --limit 3
+```
+
+The harness needs a large Linux machine (its README asks for 8 CPUs, 16 GB of memory and 120 GB of disk).
 
 ## Running it
 

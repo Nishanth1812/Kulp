@@ -76,10 +76,10 @@ def build_entry(candidate: dict, evaluate_factory: Callable) -> Entry | str:
     return entry
 
 
-def load(path: Path) -> list[Entry]:
-    """The entries a person has checked."""
+def load(path: Path, unverified: bool = False) -> list[Entry]:
+    """The entries a person has checked. With `unverified`, all of them: for a trial, not for results."""
     entries = [Entry.model_validate_json(line) for line in path.read_text("utf-8").splitlines() if line.strip()]
     ids = [entry.id for entry in entries]
     if repeated := sorted({one for one in ids if ids.count(one) > 1}):
         raise ValueError(f"{path.name} holds these cases twice: {', '.join(repeated)}")
-    return [entry for entry in entries if entry.verified_by_hand]
+    return [entry for entry in entries if unverified or entry.verified_by_hand]

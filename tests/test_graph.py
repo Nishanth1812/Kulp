@@ -207,6 +207,13 @@ def test_flaky_on_head_is_not_sure(history, flushed):
     assert state.culprit is None and state.test is not None
 
 
+def test_not_sure_still_says_where_the_test_passed(history, flushed):
+    _, shas = history
+    state = graph.run(URL, history_deps(history, uninstallable=[shas[2]]))
+    assert state.status == "not_sure" and state.culprit is None
+    assert state.good_sha == shas[1]
+
+
 def test_next_candidate_is_tried_when_first_has_no_good_point(history, flushed):
     state = graph.run(URL, history_deps(history, body=f"{ALWAYS}\n{ISSUE['body']}"))
     assert state.status == "culprit_found" and len(state.candidates) == 2

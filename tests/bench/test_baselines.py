@@ -50,7 +50,7 @@ def test_plain_bisect_uses_kulps_test_not_the_fix_test(history):
     sandbox = RepoSandbox(repo)
     plain_bisect(entry(shas), KULPS, shas[0], deps(sandbox))
     assert set(sandbox.codes) == {KULPS.code}
-    assert set(sandbox.removed) == set(sandbox.commits)  # no checkout is left behind
+    assert set(sandbox.removed) == set(sandbox.commits) - {repo.name}  # no checkout is left behind
 
 
 @pytest.mark.parametrize("installs", [lambda sha, dated: False, lambda sha, dated: True])

@@ -210,6 +210,11 @@ def test_load_skips_unverified(tmp_path):
     assert [one.id for one in loaded] == ["o-r-5"]
 
 
+def test_load_can_include_unverified_for_a_trial(tmp_path):
+    path = write(tmp_path / "bench.jsonl", entry().model_dump_json())
+    assert [one.id for one in load(path, unverified=True)] == ["o-r-5"]
+
+
 def test_load_refuses_the_same_case_twice(tmp_path):
     line = entry(verified_by_hand=True).model_dump_json()
     with pytest.raises(ValueError, match="o-r-5"):
