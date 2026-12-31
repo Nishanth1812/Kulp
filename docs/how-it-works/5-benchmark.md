@@ -148,7 +148,7 @@ Most common reasons for refusal, counted once for each test tried:
 
 | Tests refused | Reason |
 |---|---|
-| 182 | The test passes on no earlier release tried |
+| 186 | The test passes on no earlier release tried |
 | 142 | The test cannot be judged on the code before the fix |
 | 107 | The test already passes before the fix |
 
