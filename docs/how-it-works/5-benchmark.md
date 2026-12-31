@@ -131,21 +131,33 @@ uv run python -m bench.collect build candidates.jsonl bench/kulpbench.jsonl
 
 `find` only reads GitHub. `build` needs Docker and no token. Refused candidates go to `bench/kulpbench.rejected.jsonl` with the reason. An outage is not a refusal: nothing is written, and the next run tries that candidate again.
 
-## First run
+## Collecting the cases
 
-114 candidates from 15 projects gave 3 cases, far short of the 30 to 50 planned. The cases are in `bench/kulpbench.jsonl` and none is checked by hand yet. Every refusal and its reason is in `bench/kulpbench.rejected.jsonl`.
+317 candidates gave 24 cases, short of the 30 to 50 planned. None is checked by hand yet. The cases are in `bench/kulpbench.jsonl`, and every refusal and its reason is in `bench/kulpbench.rejected.jsonl`.
 
-Most common reasons, counted once for each test tried:
+| Run | What changed | Cases |
+|---|---|---|
+| 1 | 114 candidates from 15 projects | 3 |
+| 2 | The installer fixed, 88 refused candidates tried again | 0 |
+| 3 | Suspects the search could not confirm kept for a person to judge | 11, then 1 removed (its suspect changed only documents) |
+| 4 | 203 new candidates from 19 projects | 11 |
+
+Half of the 24 were confirmed by undoing the suspect; the other half only the hand check holds.
+
+Most common reasons for refusal, counted once for each test tried:
 
 | Tests refused | Reason |
 |---|---|
-| 69 | The test cannot be judged on the code before the fix |
-| 55 | The test passes on no earlier release tried |
-| 29 | The test already passes before the fix |
+| 182 | The test passes on no earlier release tried |
+| 142 | The test cannot be judged on the code before the fix |
+| 107 | The test already passes before the fix |
+
+A test that "cannot be judged" mostly uses a name or option the fix added, so it could never have run on the older code.
 
 ## Limits
 
 - Whether a case is right depends partly on the code being measured, since the same search confirms it. This is why a person checks each one, and why some cases the search failed on are to be labelled by hand.
+- Kulp keeps the packages for each commit's date as a Docker image and never removes them. Over a long run this fills the disk: about 100 GB in the fourth run. Removing them is safe, since they are built again when needed.
 - A project whose tests need a package the sandbox does not install cannot give a case. It reads `pyproject.toml` and the usual `requirements` files, not `tox.ini`, `noxfile.py` or Poetry's own lists.
 - Only the newest 300 merged fixes of each project are searched.
 - The bug title and body are read as they are today. Edits made after the fix are only caught if they name a commit or pull request.
