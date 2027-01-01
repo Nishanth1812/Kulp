@@ -56,6 +56,7 @@ def test_the_host_leaves_out_only_what_the_page_does_not_read():
     assert {"tests/**", "docs/**", "evals/**", "bench/**"} <= set(left_out)
     assert not any(pattern.startswith(("app", "**")) or pattern == "src/**" for pattern in left_out)
     assert "src/kulp/graph.py" in left_out
+    assert len(config["functions"]["app.py"]["excludeFiles"]) <= 256  # Vercel refuses the whole deployment over this
 
 
 def test_the_setup_guide_names_every_setting_the_deployment_reads():

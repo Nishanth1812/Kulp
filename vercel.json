@@ -10,7 +10,7 @@
   },
   "functions": {
     "app.py": {
-      "excludeFiles": "{tests/**,evals/**,bench/**,docs/**,scripts/**,deploy/**,site/**,.github/**,src/kulp/analysis/**,src/kulp/nodes/**,src/kulp/sandbox/**,src/kulp/graph.py,src/kulp/cli.py,src/kulp/deps.py,src/kulp/services/llm.py,src/kulp/services/github_mcp.py,src/kulp/services/gitrepo.py,src/kulp/services/mcp_session.py}"
+      "excludeFiles": "{tests/**,evals/**,bench/**,docs/**,scripts/**,deploy/**,site/**,.github/**,src/kulp/analysis/**,src/kulp/nodes/**,src/kulp/sandbox/**,src/kulp/graph.py,src/kulp/cli.py,src/kulp/deps.py}"
     }
   }
 }
