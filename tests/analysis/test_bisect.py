@@ -22,6 +22,7 @@ TEST = ReproTest(path="tests/test_kulp_1.py", code="def test_kulp_issue():\n    
     [
         ([OK, OK, OK], "good"),
         ([FAIL, FAIL, FAIL], "bad"),
+        ([RunResult(outcome="failed", exception_type=None)] * 3, "skip"),
         ([OK, FAIL, OK], "skip"),
         ([FAIL, FAIL, OK], "skip"),
         ([OTHER] * 3, "skip"),  # failing for another reason says nothing about this bug

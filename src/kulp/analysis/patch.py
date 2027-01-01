@@ -11,14 +11,14 @@ UNREADABLE = (SyntaxError, ValueError, RecursionError)  # the source is a strang
 
 
 def editable(path: str) -> bool:
-    """Source a fix may change: Python that is neither a test nor part of CI."""
+    """Source a fix may change: Python that is neither a test nor part of building, documenting or CI."""
     parts = PurePosixPath(path).parts
     if not parts or path.startswith("/") or ".." in parts or not path.endswith(".py"):
         return False
-    if {"tests", "test", ".github"} & set(parts[:-1]):
+    if {"tests", "test", ".github"} & set(parts[:-1]) or parts[0] in ("ci", "docs"):
         return False
     name = parts[-1]
-    return not (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py")
+    return not (name.startswith("test_") or name.endswith("_test.py") or name in ("conftest.py", "setup.py", "noxfile.py"))
 
 
 def _definitions(source: str | None) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:

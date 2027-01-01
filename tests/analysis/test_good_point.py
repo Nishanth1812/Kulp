@@ -103,8 +103,9 @@ def test_older_releases_are_reached_in_growing_steps(many_releases):
     evaluate = Evaluate()
     assert find_good(many_releases.path, many_releases.head, None, evaluate) is None
     newest_first = many_releases.shas[:20][::-1]
-    # The 1st, 2nd, 4th, 8th, 16th, and the oldest.
-    assert evaluate.asked == [newest_first[i] for i in (0, 1, 3, 7, 15, 19)]
+    # The 1st, 2nd, 4th, 8th, 16th, and the oldest, then more releases while budget remains.
+    assert evaluate.asked[:6] == [newest_first[i] for i in (0, 1, 3, 7, 15, 19)]
+    assert len(evaluate.asked) == 10
 
 
 def test_a_good_release_far_back_is_found(many_releases):

@@ -27,8 +27,11 @@ def classify(runs: list[RunResult], exception_type: str | None) -> Verdict:
     """Good: every run passed. Bad: every run failed the way it does on HEAD. Anything else: skip."""
     if runs and all(run.outcome == "passed" for run in runs):
         return "good"
-    # shortcut: type only, compare normalised messages if Phase 2 evals show false "bad"
-    if runs and all(run.outcome == "failed" and run.exception_type == exception_type for run in runs):
+    if not runs or not all(run.outcome == "failed" for run in runs):
+        return "skip"
+    if exception_type is None or any(run.exception_type is None for run in runs):
+        return "skip"
+    if all(run.exception_type == exception_type for run in runs):
         return "bad"
     return "skip"
 

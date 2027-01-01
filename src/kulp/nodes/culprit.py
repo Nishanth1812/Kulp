@@ -34,9 +34,14 @@ def _search(state: RunState, evaluate: Callable, skips: list[str]) -> tuple[str,
 
 
 def _recorded(evaluate: Callable, tested: dict[str, str]) -> Callable:
-    """`evaluate`, with every answer kept, so that a maintainer can check the search."""
+    """`evaluate`, with every answer kept, so that a maintainer can check the search.
+
+    A commit that already answered "good" or "bad" is not installed and run a second time.
+    """
 
     def recorded(sha: str, cap_date: str | None = None) -> str:
+        if not cap_date and tested.get(sha) in ("good", "bad"):  # a "skip" may pass next time
+            return tested[sha]
         verdict = evaluate(sha, cap_date)
         if not cap_date:  # with one, it is HEAD with the suspect undone, which exists only in this checkout
             tested[sha] = verdict
