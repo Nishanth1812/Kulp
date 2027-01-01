@@ -2,7 +2,7 @@
 
 **Goal:** run Kulp with no server of your own.
 
-**Built:** tasks 1 to 3 of 4: [the signal from the page](#approving-from-the-hosted-page), [the password limit](#guessing-the-password), [the two workflows](#the-two-workflows) and [the hosting setup](#hosting-the-page). The real check is still to come, so nothing is deployed yet and the workflows have never run.
+**Built and live:** [the signal from the page](#approving-from-the-hosted-page), [the password limit](#guessing-the-password), [the two workflows](#the-two-workflows) and [the hosting setup](#hosting-the-page). On the test repository, adding the label runs the job, and approving on the hosted page opens the pull request. A demo recording is still to come, and Reject has not been tried on the hosted page.
 
 ## The shape of it
 
