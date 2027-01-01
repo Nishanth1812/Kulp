@@ -24,7 +24,12 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from kulp.models import InstallResult, RunResult, Workspace
 
-IMAGE = "ghcr.io/astral-sh/uv:0.8.2-python3.12-bookworm"  # the full image has git and a compiler
+# The full image has git and a compiler. Pinned by digest, as a tag can be moved. Bookworm, as the newer
+# compiler in later Debian refuses C extensions that old commits have.
+IMAGE = (
+    "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm"
+    "@sha256:85d4cb1afa769a7338e095b927bee941cf5ec92266c7424b3f6c0f2748567248"
+)
 LIMITS = [
     "--memory", "4g", "--cpus", "2", "--pids-limit", "1024",
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -53,8 +58,9 @@ REQUIREMENT_FILES = """each_requirements_file() {
 OWN_PROJECT = re.compile(r"(-e )?(([\w.-]+(\[[^\]]*\])? @ )?(file://)?\.?/src|\.)(\[[^\]]*\])?")
 PINNED = re.compile(r"[A-Za-z0-9][\w.-]*(\[[\w.,-]+\])?==[\w.+!-]+(\s*;(?:(?!--)[^\\])*)?")  # no options
 PIP = "uv pip install --python /env/bin/python"
-# When each CPython came out, newest first. No 3.14: this uv can only fetch a beta of it.
+# When each CPython came out, newest first. No 3.15: this uv can only fetch a pre-release of it.
 PYTHONS = {
+    "3.14": date(2025, 10, 7),
     "3.13": date(2024, 10, 7),
     "3.12": date(2023, 10, 2),
     "3.11": date(2022, 10, 24),

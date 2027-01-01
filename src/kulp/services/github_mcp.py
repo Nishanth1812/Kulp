@@ -9,7 +9,11 @@ from mcp import StdioServerParameters
 from kulp.sandbox.client import PASSED_VARS
 from kulp.services.mcp_session import McpSession
 
-IMAGE = "ghcr.io/github/github-mcp-server:v2.4.2"  # tests/fixtures/github_mcp_tools.json was listed from it
+# Pinned by digest, as a tag can be moved. tests/fixtures/github_mcp_tools.json was listed from it.
+IMAGE = (
+    "ghcr.io/github/github-mcp-server:v2.4.2"
+    "@sha256:ee8e77d5aef64020a222d95900fc91064259dfd683b71db315c79a618d8eec97"
+)
 TOOLS = ("issue_read", "add_issue_comment", "create_branch", "push_files", "create_pull_request")
 
 
