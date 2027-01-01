@@ -743,17 +743,17 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "flask" },
+    { name = "flask", specifier = ">=3,<4" },
     { name = "google-genai", marker = "extra == 'agent'", specifier = ">=3,<4" },
     { name = "langfuse", marker = "extra == 'agent'", specifier = ">=5,<6" },
-    { name = "langgraph", marker = "extra == 'agent'" },
-    { name = "langgraph-checkpoint-postgres", marker = "extra == 'agent'" },
+    { name = "langgraph", marker = "extra == 'agent'", specifier = ">=1,<2" },
+    { name = "langgraph-checkpoint-postgres", marker = "extra == 'agent'", specifier = ">=3,<4" },
     { name = "mcp", marker = "extra == 'agent'", specifier = ">=2,<3" },
-    { name = "openai", marker = "extra == 'agent'" },
+    { name = "openai", marker = "extra == 'agent'", specifier = ">=3,<4" },
     { name = "packaging", marker = "extra == 'agent'", specifier = ">=26.4" },
-    { name = "psycopg", extras = ["binary"] },
-    { name = "psycopg", extras = ["pool"], marker = "extra == 'agent'" },
-    { name = "pydantic" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3,<4" },
+    { name = "psycopg", extras = ["pool"], marker = "extra == 'agent'", specifier = ">=3,<4" },
+    { name = "pydantic", specifier = ">=2,<3" },
 ]
 provides-extras = ["agent"]
 
