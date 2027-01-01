@@ -1,6 +1,7 @@
 import email.message
 import io
 import json
+import time
 import urllib.error
 import urllib.request
 import urllib.response
@@ -56,7 +57,12 @@ def pages(issue=None, comments=()):
         "/repos/a/b/issues/7": issue or {"title": "t", "body": None},
         "/repos/a/b/issues/7/comments": list(comments),
     }
-    return lambda path, token: answers[path]
+
+    def getter(path, token):
+        base = path.split("?", 1)[0]
+        return answers[base]
+
+    return getter
 
 
 def comment(body, created, updated=None):
@@ -66,6 +72,19 @@ def comment(body, created, updated=None):
 def test_fetch_issue_returns_title_body_and_comments():
     get = pages({"title": "t", "body": "b"}, [comment("c", "2020-01-01T00:00:00Z")])
     assert fetch_issue("a", "b", 7, get=get) == {"title": "t", "body": "b", "comments": ["c"]}
+
+
+def test_fetch_issue_reads_every_comment_page():
+    bodies = [comment(str(n), "2020-01-01T00:00:00Z") for n in range(150)]
+
+    def get(path, token):
+        if path == "/repos/a/b/issues/7":
+            return {"title": "t", "body": "b"}
+        page = int(path.partition("page=")[2]) if "page=" in path else 1
+        start = (page - 1) * 100
+        return bodies[start : start + 100]
+
+    assert fetch_issue("a", "b", 7, get=get)["comments"] == [str(n) for n in range(150)]
 
 
 def test_fetch_issue_turns_missing_text_into_empty_strings():
@@ -101,8 +120,10 @@ def test_fetch_issue_rejects_a_pull_request():
         fetch_issue("a", "b", 7, get=get)
 
 
-def reply(request, code=200, body=None, location=None, raw=None):
+def reply(request, code=200, body=None, location=None, raw=None, kind=None):
     headers = email.message.Message()
+    if kind:
+        headers["content-type"] = kind
     if location:
         headers["location"] = location
     data = io.BytesIO(json.dumps(body).encode() if raw is None else raw)
@@ -123,6 +144,7 @@ def github(monkeypatch):
             return reply(request, body=empty)
 
     fake = Fake()
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)  # between the retries of a read
 
     def https_open(handler, request):
         fake.requests.append(request)
@@ -141,7 +163,7 @@ def test_requests_go_to_the_github_api(github):
     fetch_issue("a", "b", 7)
     assert [r.full_url for r in github.requests] == [
         "https://api.github.com/repos/a/b/issues/7?per_page=100",
-        "https://api.github.com/repos/a/b/issues/7/comments?per_page=100",
+        "https://api.github.com/repos/a/b/issues/7/comments?page=1&per_page=100",
     ]
     assert not github.requests[0].has_header("Authorization")
 
@@ -155,7 +177,7 @@ def redirect_once(github, location):
     """GitHub answers the first request with "it has moved to `location`"."""
     normal = github.answer
     github.answer = lambda request: (
-        reply(request, code=301, location=location) if len(github.requests) == 1 else normal(request)
+        reply(request, code=301, location=location) if request.full_url == github.requests[0].full_url else normal(request)
     )
 
 
@@ -269,7 +291,7 @@ def test_a_path_with_its_own_query_keeps_it(github):
 
 
 def test_markdown_is_rendered_by_github_as_a_comment_on_that_repository(github):
-    github.answer = lambda request: reply(request, raw="<p>caf\u00e9</p>".encode())
+    github.answer = lambda request: reply(request, raw="<p>caf\u00e9</p>".encode(), kind="text/html; charset=utf-8")
     assert render_markdown("caf\u00e9", "o/r", "tok") == "<p>caf\u00e9</p>"
     (request,) = github.requests
     assert (request.get_method(), request.full_url) == ("POST", "https://api.github.com/markdown")
@@ -281,6 +303,35 @@ def test_a_reply_that_is_not_json_is_an_ordinary_failure(github, raw):
     github.answer = lambda request: reply(request, raw=raw)
     with pytest.raises(RuntimeError, match="/artifacts/Evidence failed"):  # the caller has a plan for this one
         attach("o/r", 4, "Evidence", "text")
+
+
+def test_a_preview_that_is_not_html_is_refused(github):
+    github.answer = lambda request: reply(request, raw=b"<script>", kind="text/plain")
+    with pytest.raises(RuntimeError, match="not HTML"):
+        render_markdown("x", "o/r", "tok")
+
+
+def test_a_read_is_tried_again_when_github_stumbles_and_a_write_is_not(github):
+    normal = github.answer
+    github.answer = lambda request: reply(request, code=502) if len(github.requests) == 1 else normal(request)
+    assert fetch_issue("a", "b", 7)["title"] == "t"
+    github.requests.clear()
+    github.answer = lambda request: reply(request, code=502)
+    with pytest.raises(RuntimeError, match="dispatches failed"):
+        dispatch_resume("o/demo", "tok", "abc123")
+    assert len(github.requests) == 1
+
+
+def test_a_rate_limit_says_so_and_is_not_hammered(github):
+    github.answer = lambda request: reply(request, code=429)
+    with pytest.raises(RuntimeError, match="rate limited"):
+        fetch_issue("a", "b", 7)
+    assert len(github.requests) == 1
+
+
+def test_the_open_pull_request_is_preferred():
+    found = [{"html_url": "old", "state": "closed", "number": 9}, {"html_url": "new", "state": "open", "number": 4}]
+    assert pull_request_url("o/r", "b", get=lambda path, token: found) == "new"
 
 
 def test_a_resume_is_asked_for_with_the_run_id_and_nothing_else(github):

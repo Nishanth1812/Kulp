@@ -156,7 +156,7 @@ class Github:
         parts = path.split("/")
         if parts[4] == "issues":
             number = int(parts[5])
-            if path.endswith("/comments"):
+            if path.split("?", 1)[0].endswith("/comments"):
                 return [
                     {"body": "me too", "updated_at": "2024-01-01T00:00:00Z"},
                     {"body": "a regression, fixed by now", "updated_at": "2024-09-01T00:00:00Z"},
