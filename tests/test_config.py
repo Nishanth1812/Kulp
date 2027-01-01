@@ -61,7 +61,7 @@ def test_optional_values_are_read():
             "DATABASE_URL": "db",
         }
     )
-    assert (s.workdir, s.context_chars, s.attempts) == (Path("work"), 4000, 2)
+    assert (s.workdir, s.context_chars, s.attempts) == (Path("work").resolve(), 4000, 2)
     assert (s.github_token, s.database_url) == ("gh", "db")
 
 

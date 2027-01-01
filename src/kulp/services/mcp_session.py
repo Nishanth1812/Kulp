@@ -9,14 +9,17 @@ from mcp import Client
 class McpSession:
     """`target` is how to start the server, or the server object itself in tests."""
 
-    def __init__(self, target):
+    def __init__(self, target, read_timeout_seconds: float | None = 3_600):
         self.target = target
+        self._read_timeout_seconds = read_timeout_seconds
 
     def __enter__(self):
         self._open = ExitStack()
         try:
             self._portal = self._open.enter_context(start_blocking_portal())
-            client = self._portal.wrap_async_context_manager(Client(self.target))
+            client = self._portal.wrap_async_context_manager(
+                Client(self.target, read_timeout_seconds=self._read_timeout_seconds)
+            )
             self._client = self._open.enter_context(client)
         except BaseException:
             self._open.close()
