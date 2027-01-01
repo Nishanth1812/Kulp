@@ -2,7 +2,7 @@
 
 **Goal:** real numbers, including how close a weak model gets to a strong one.
 
-**Built:** the collector and checker for KulpBench (the set of known regressions), three baselines, the runner, the report and the SWT-bench predictions.
+**Built:** the collector and checker for KulpBench (the set of known regressions), three baselines, the runner, the report and the SWT-bench predictions. The results are provisional until the cases are checked by hand.
 
 ## What a case is
 
@@ -154,8 +154,49 @@ Most common reasons for refusal, counted once for each test tried:
 
 A test that "cannot be judged" mostly uses a name or option the fix added, so it could never have run on the older code.
 
+## Results
+
+**Provisional: none of the 24 cases has been checked by hand.** One run of each system per case, with free models only, so no run cost anything. The strong model is `nvidia/nemotron-3.5-super-vl:free` and the weak one `liquid/lfm-3-1.7b:free`. The rows are in `bench/results/kulpbench.jsonl`, and the report above prints every table here from them (add `--unverified`).
+
+Writing the test. `bare` is the same model asked once, without Kulp around it:
+
+| | Weak: Kulp | Strong: Kulp | Weak: `bare` | Strong: `bare` |
+|---|---|---|---|---|
+| Reproduced | 58% | 83% | 42% | 46% |
+| Wrong reproduction | 17% | 8% | 50% | 54% |
+
+Naming the commit. The last two columns are right and wrong commits among the 12 cases that undoing confirmed, then among the 12 it could not:
+
+| System | Model | Right commit | Wrong commit | Confirmed (right, wrong) | Not confirmed (right, wrong) |
+|---|---|---|---|---|---|
+| Kulp | weak | 25% | 8% | 6, 0 | 0, 2 |
+| Kulp | strong | 33% | 0% | 8, 0 | 0, 0 |
+| `llm_rank` | weak | 33% | 21% | 5, 0 | 3, 5 |
+| `llm_rank` | strong | 54% | 12% | 7, 1 | 6, 2 |
+| `plain_bisect` | weak | 46% | 4% | 5, 0 | 6, 1 |
+| `plain_bisect` | strong | 62% | 0% | 7, 0 | 8, 0 |
+
+Against the target, weak minus strong for Kulp:
+
+| Number | Gap | Target | |
+|---|---|---|---|
+| Reproduced | -25 points | within 10 | missed |
+| Right commit | -8 points | within 10 | met |
+| Wrong commit | +8 points | no higher | missed |
+
+What these say:
+
+- Kulp's checks put the weak model above the strong one on its own: 58% reproduced against 46%, with a third as many wrong tests.
+- The weak model does not get close to the strong one at writing the test. It is six cases behind.
+- Over all 24 cases, `plain_bisect` names more right commits than Kulp. Kulp only names a commit it can undo and see the test pass, and the 12 unconfirmed cases are ones the collector could not undo either, so Kulp can hardly score on them. On the 12 confirmed cases Kulp is one case ahead with either model, which is too few to call.
+- The two commits the weak model got "wrong" are in unconfirmed cases, and both passed Kulp's undo check. For `astroid-2280` the named commit changes a value to be read from the class only, which is what the issue reports, so the recorded answer looks wrong. These two cases need the hand check first. The numbers here still count both as wrong.
+- `plain_bisect` and `llm_rank` start from Kulp's test and the release Kulp found it passing on. They compare only the search for the commit, and could not run without Kulp.
+- Of the commits that do not install today, 64% (weak) and 56% (strong) installed with the packages of their date.
+
 ## Limits
 
+- The results come from 24 cases, where 10 points is two or three cases, and one run each, so a rerun could differ by that much.
+- Only free models were used. A paid strong model would likely widen the gap.
 - Whether a case is right depends partly on the code being measured, since the same search confirms it. This is why a person checks each one, and why some cases the search failed on are to be labelled by hand.
 - Kulp keeps the packages for each commit's date as a Docker image and never removes them. Over a long run this fills the disk: about 100 GB in the fourth run. Removing them is safe, since they are built again when needed.
 - A project whose tests need a package the sandbox does not install cannot give a case. It reads `pyproject.toml` and the usual `requirements` files, not `tox.ini`, `noxfile.py` or Poetry's own lists.
