@@ -111,3 +111,12 @@ def test_report_says_when_cases_are_not_hand_checked():
     assert "Provisional" in text and "2 of the 4 cases" in text
     assert "| kulp | openrouter:weak:free | 4 | 50% | 25% | 25% | 25% | 50% | $0.25 |" in text
     assert "no_good_point | 1" in text and "Provisional" not in render(SAMPLE, CASES, WEAK, STRONG)
+
+
+def test_report_splits_commits_by_whether_undoing_confirmed_the_case():
+    cases = [entry(1), entry(2, confirmed=False), entry(3, confirmed=False)]
+    rows = [result(1, culprit_sha=RIGHT), result(2), result(3, culprit_sha=WRONG), result(1, "bare")]
+    text = render(rows, cases, WEAK, STRONG)
+    assert "| kulp | openrouter:weak:free | 1 of 1 | 0 of 1 | 0 of 2 | 1 of 2 |" in text
+    assert "| bare | openrouter:weak:free | 0 of" not in text
+    assert "by how the case" not in render(rows[:1], [entry(1)], WEAK, STRONG)

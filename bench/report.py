@@ -99,6 +99,28 @@ def failure_cause(result: Result, entry: Entry) -> str:
     return "other"
 
 
+def _by_confirmation(results: list[Result], entries: list[Entry]) -> list[str]:
+    """Commits named, apart for the cases whose answer undoing it could not show: Kulp names none it cannot undo."""
+    if all(entry.confirmed for entry in entries):
+        return []
+    by_id = {entry.id: entry for entry in entries}
+    heads = ["System", "Model", "Confirmed: right", "Confirmed: wrong", "Not confirmed: right", "Not confirmed: wrong"]
+    lines = ["", "**Commits named, by how the case was confirmed**", ""]
+    lines += [f"| {' | '.join(heads)} |", f"|{'---|' * len(heads)}"]
+    answers = _answers(results, entries)
+    for system, model in sorted(answers, key=lambda key: (SYSTEMS.index(key[0]), key[1])):
+        if system not in NAMES_COMMIT:
+            continue
+        cells = [system, model]
+        for confirmed in (True, False):
+            rows = [row for row in answers[(system, model)] if by_id[row.id].confirmed == confirmed]
+            right = sum(row.culprit_sha == by_id[row.id].culprit_sha for row in rows)
+            wrong = sum(bool(row.culprit_sha) for row in rows) - right
+            cells += [f"{right} of {len(rows)}", f"{wrong} of {len(rows)}"]
+        lines.append(f"| {' | '.join(cells)} |")
+    return lines
+
+
 def _shown(name: str, value: float | None) -> str:
     if value is None:
         return "-"
@@ -118,6 +140,7 @@ def render(results: list[Result], entries: list[Entry], weak: str, strong: str) 
         cells = [system, model, str(found["cases"]), *(_shown(name, found[name]) for name in COLUMNS)]
         lines.append(f"| {' | '.join(cells)} |")
 
+    lines += _by_confirmation(results, entries)
     apart = gap(results, entries, weak, strong)
     lines += ["", f"**Weak model against strong**, Kulp, {apart['cases']} shared cases (weak minus strong):", ""]
     for name, sign in (("reproduction", 1), ("culprit_accuracy", 1), ("wrong_culprit", -1)):
