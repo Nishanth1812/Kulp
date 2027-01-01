@@ -64,7 +64,7 @@ It takes the environment as an argument. Real code passes nothing and gets `os.e
 - **Failures are one kind of error.** A wrong number, no network or a timeout all raise `RuntimeError` naming the request.
 - **Tests do not touch the network.** `fetch_issue` takes the function that does the request (`get`), so a test passes a dictionary lookup instead.
 
-Two limits: only the first 100 comments are read, and `as_of` does not rewind the title or body, which GitHub gives as they are today.
+Two limits: comments are read up to 5,000, and `as_of` does not rewind the title or body, which GitHub gives as they are today.
 
 ```
 $ uv run python -c "from kulp.services.github import *; print(fetch_issue(*parse_issue_url('https://github.com/pallets/click/issues/3937')).keys())"
@@ -81,7 +81,7 @@ Each issue is read twice, by `fetch_issue` and through GitHub's other API (Graph
 GITHUB_TOKEN=$(gh auth token) uv run python scripts/check_issues.py
 ```
 
-Result on 2026-12-22: 115 issues, 3 pull requests and 3 missing numbers, 2,408 comments compared, no differences. 12 of the issues have more than 100 comments, so Kulp saw only the first 100 of those.
+Result on 2026-12-22: 115 issues, 3 pull requests and 3 missing numbers, 2,408 comments compared, no differences. 12 of the issues have more than 100 comments, and Kulp then saw only the first 100 of those; it now reads them all.
 
 ## The sandbox
 
