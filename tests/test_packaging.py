@@ -1,5 +1,6 @@
 """What the hosted page is built from."""
 
+import ast
 import json
 import re
 import runpy
@@ -34,6 +35,12 @@ def test_the_entry_point_holds_the_page_and_finds_the_code_itself(entry):
     app = entry()["app"]
     assert isinstance(app, Flask) and app.config["SESSION_COOKIE_SECURE"] is True
     assert sys.path[0] == str(ROOT / "src")  # the host may install the dependencies and not Kulp
+
+
+def test_the_host_can_find_the_app_without_running_the_file():
+    # Vercel reads app.py before building it and only sees a name assigned at the top level, not inside `try`.
+    body = ast.parse((ROOT / "app.py").read_text(encoding="utf-8")).body
+    assert "app" in [getattr(name, "id", None) for node in body if isinstance(node, ast.Assign) for name in node.targets]
 
 
 def test_the_entry_point_says_what_is_missing(entry, monkeypatch):
