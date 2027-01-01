@@ -101,6 +101,8 @@ uv run python -m bench.swt bench/results/swt-predictions.jsonl --limit 3
 
 The harness needs a large Linux machine (its README asks for 8 CPUs, 16 GB of memory and 120 GB of disk).
 
+**There is no SWT-bench number yet.** The harness has not been run. A trial of `bench.swt` was stopped after two `astropy` instances. Both got an empty patch while the machine was out of memory from other work, so they say nothing about Kulp. `bench.swt` records an instance as having no test even when the machine is the cause, unless Docker stops answering.
+
 ## The numbers
 
 [bench/report.py](../../bench/report.py) turns a results file into the tables, and nothing else goes into them.
