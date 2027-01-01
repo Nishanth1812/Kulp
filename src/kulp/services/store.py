@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS kulp_sign_ins (
 """
 _OLD = "now() - interval '15 minutes'"
 
+# Changes to tables made by an earlier version, run in order by `db-setup`. Each must be safe to run again.
+MIGRATIONS = (
+    # NOT VALID: checks new writes without failing on whatever an old row holds.
+    "ALTER TABLE kulp_runs DROP CONSTRAINT IF EXISTS kulp_runs_status, ADD CONSTRAINT kulp_runs_status "
+    "CHECK (status IN ('awaiting_approval', 'approved', 'rejected', 'posted')) NOT VALID",
+)
+
 
 def _storable(value: Any) -> Any:
     """Postgres takes neither a NUL nor half a surrogate pair, and test output can hold both."""
@@ -82,9 +89,12 @@ class Store:
     def create_schema(self) -> None:
         self._change(SCHEMA)
         self._change(SIGN_INS)
+        for change in MIGRATIONS:
+            self._change(change)
 
     def sign_in_tries(self, address: str) -> int:
         """Count one more attempt from `address`, and say how many it has made in the last 15 minutes or so."""
+        self._change(f"DELETE FROM kulp_sign_ins WHERE since < {_OLD}")
         sql = (
             "INSERT INTO kulp_sign_ins AS seen (address, tries, since) VALUES (%s, 1, now()) "
             "ON CONFLICT (address) DO UPDATE SET "
@@ -109,6 +119,16 @@ class Store:
         with self._execute("SELECT id, status, payload, decision, url FROM kulp_runs WHERE id = %s", (run_id,)) as found:
             return found.fetchone()
 
+    def waiting(self) -> list[dict]:
+        """The newest runs nobody has decided yet."""
+        sql = (
+            "SELECT id, payload->>'repo' AS repo, payload->>'issue_number' AS issue_number, "
+            "payload->>'title' AS title FROM kulp_runs WHERE status = 'awaiting_approval' "
+            "ORDER BY created_at DESC LIMIT 50"
+        )
+        with self._execute(sql) as found:
+            return found.fetchall()
+
     def save_comment(self, run_id: str, comment: str) -> bool:
         return self._change(
             "UPDATE kulp_runs SET payload = jsonb_set(payload, '{comment}', %s) "
@@ -125,12 +145,17 @@ class Store:
         )
 
     def reopen(self, run_id: str, problem: str = "") -> None:
-        """Ask again. `problem` is why, shown on the review page."""
+        """Ask again about an approval that was not carried out. `problem` is why, shown on the review page."""
         self._change(
             "UPDATE kulp_runs SET status = 'awaiting_approval', decision = NULL, "
-            "payload = jsonb_set(payload, '{problem}', %s) WHERE id = %s AND status <> 'posted'",
+            "payload = jsonb_set(payload, '{problem}', %s) WHERE id = %s AND status = 'approved'",
             (_json(problem), run_id),
         )
 
-    def mark(self, run_id: str, status: str, url: str = "") -> None:
-        self._change("UPDATE kulp_runs SET status = %s, url = %s WHERE id = %s", (status, url, run_id))
+    def mark(self, run_id: str, status: str, url: str = "") -> bool:
+        if status == "posted":
+            return self._change(
+                "UPDATE kulp_runs SET status = %s, url = %s WHERE id = %s AND status = 'approved'",
+                (status, url, run_id),
+            )
+        return self._change("UPDATE kulp_runs SET status = %s, url = %s WHERE id = %s", (status, url, run_id))

@@ -90,7 +90,7 @@ def test_get_hands_back_the_row_or_nothing(db):
 
 def test_a_posted_run_is_never_reopened(db):
     Store("u").reopen("r")
-    assert "status <> 'posted'" in db.sql and "decision = NULL" in db.sql
+    assert "status = 'approved'" in db.sql and "decision = NULL" in db.sql  # nor a rejected one
 
 
 def test_reopening_keeps_why(db):
@@ -101,6 +101,7 @@ def test_reopening_keeps_why(db):
 
 def test_mark_sets_the_status_and_the_address(db):
     Store("u").mark("r", "posted", "https://x/1")
+    assert "status = 'approved'" in db.sql
     assert db.params == ("posted", "https://x/1", "r")
 
 
@@ -109,6 +110,7 @@ def test_the_tables_can_be_created_twice(db):
     assert [sql.partition(" (")[0] for sql in db.asked] == [
         "CREATE TABLE IF NOT EXISTS kulp_runs",
         "CREATE TABLE IF NOT EXISTS kulp_sign_ins",
+        "ALTER TABLE kulp_runs DROP CONSTRAINT IF EXISTS kulp_runs_status, ADD CONSTRAINT kulp_runs_status CHECK",
     ]
 
 
@@ -116,7 +118,8 @@ def test_a_sign_in_is_counted_in_one_statement(db):
     db.row = {"tries": 3}
     assert Store("u").sign_in_tries("203.0.113.9") == 3
     # one statement, so that guesses sent all at once are still each counted
-    assert len(db.asked) == 1 and "ON CONFLICT (address) DO UPDATE" in db.sql and db.sql.endswith("RETURNING tries")
+    assert len(db.asked) == 2 and "DELETE FROM kulp_sign_ins" in db.asked[0]
+    assert "ON CONFLICT (address) DO UPDATE" in db.sql and db.sql.endswith("RETURNING tries")
     assert "interval '15 minutes'" in db.sql and db.params == ("203.0.113.9",)
 
 
@@ -164,6 +167,7 @@ def test_the_memory_store_keeps_the_same_rules():
     assert (row["status"], row["payload"]["comment"], row["decision"]["action"]) == ("approved", "edited", "approve")
     memory.reopen("r")
     assert (memory.get("r")["status"], memory.get("r")["decision"]) == ("awaiting_approval", None)
+    memory.decide("r", APPROVE)
     memory.mark("r", "posted", "https://x/1")
     memory.reopen("r")
     assert (memory.get("r")["status"], memory.get("r")["url"]) == ("posted", "https://x/1")

@@ -165,6 +165,6 @@ def test_approving_posts_the_comment(monkeypatch):
     deps.github = github = FakeGitHub()
     deps.store.decide(state.run_id, APPROVE)
     done = graph.resume(state.run_id, deps, saver)
-    assert github.sent == [f"looks right\n\n<!-- kulp-run:{state.run_id} -->"]
+    assert github.sent == [f"looks right\n\n<!-- kulp-run:{state.run_id}:{state.post_key} -->"]
     row = deps.store.get(state.run_id)
     assert done.status == row["status"] == "posted" and done.posted_url == row["url"] != ""

@@ -102,10 +102,10 @@ class FakeGitHub:
         return None if self.cannot_compare else self.changed
 
 
-def deps_for(github: FakeGitHub, store=None) -> Deps:
+def deps_for(github: FakeGitHub, store=None, decision: Decision | None = None) -> Deps:
     store = store or MemoryStore()
     store.publish("r1abcdef99", {})
-    store.decide("r1abcdef99", Decision(action="approve", comment="Found it."))
+    store.decide("r1abcdef99", decision or Decision(action="approve", comment="Found it."))
     return Deps(None, None, None, None, store=store, github=github,
                 default_branch=lambda repo: "main", changed_files=github.changed_files,
                 attach=github.attach, pull_request_url=github.pull_request_url)  # fmt: skip
@@ -132,10 +132,35 @@ def test_comment_has_run_marker_and_approved_text():
     assert (row["status"], row["url"]) == ("posted", url) and github.prs == [] and github.compared == []
 
 
+def test_a_strangers_marker_neither_passes_for_the_post_nor_blocks_it():
+    planted = [{"body": text, "html_url": "https://x/9"} for text in (MARKER, f"{MARKER}\nFound it.", "Found it.\n\n" + MARKER)]
+    github = FakeGitHub(comments=planted)  # a stranger sees the run id, never the key
+    out = post(a_run(post_key="k3y"), deps_for(github))
+    assert github.sent == ["Found it.\n\n<!-- kulp-run:r1abcdef99:k3y -->"] and out["posted_url"] != "https://x/9"
+
+
+def test_a_different_comment_from_an_earlier_approval_is_not_passed_off_as_this_one():
+    github = FakeGitHub(comments=[{"body": f"Something else.\n\n{MARKER}", "html_url": "https://x/9"}])
+    deps = deps_for(github)
+    with pytest.raises(GitHubError, match="different comment: https://x/9"):
+        post(a_run(), deps)
+    assert github.sent == [] and deps.store.get("r1abcdef99")["status"] == "approved"
+
+
+@pytest.mark.parametrize("status", ["awaiting_approval", "rejected"])
+def test_nothing_is_posted_once_the_run_is_no_longer_approved(status):
+    github = FakeGitHub()
+    deps = deps_for(github)
+    deps.store.rows["r1abcdef99"]["status"] = status
+    with pytest.raises(GitHubError, match="no longer approved"):
+        post(a_run(), deps)
+    assert github.sent == []
+
+
 def test_existing_marker_means_no_second_comment():
     already = {"body": f"Found it.\n\n{MARKER}", "html_url": "https://x/9"}
     github = FakeGitHub(comments=[{"html_url": "https://x/1"}, already])  # a comment can have no body at all
-    out = post(a_run(decision=WANTS_PR), deps_for(github))
+    out = post(a_run(decision=WANTS_PR), deps_for(github, decision=WANTS_PR))
     assert github.sent == [] and github.prs == [] and github.pushed == []
     assert out == {"status": "posted", "posted_url": "https://x/9"}
 
@@ -160,15 +185,15 @@ def test_two_posts_at_the_same_moment_comment_once():
 
 def test_the_pull_request_contains_fix_and_test():
     github = FakeGitHub()
-    post(a_run(decision=WANTS_PR), deps_for(github))
+    post(a_run(decision=WANTS_PR), deps_for(github, decision=WANTS_PR))
     branch = "kulp/issue-7-r1abcdef"
-    assert github.branches == [branch] and github.compared == [("o/r", "abc123def4567890", "main")]
+    assert github.branches == [branch] and github.compared == [("o/r", "abc123def4567890", "main")] * 2
     pushed_branch, files, message = github.pushed[0]
     assert pushed_branch == branch and files == {"pkg/a.py": "x = 1\n", TEST.path: TEST.code}
     assert message == "Proposed fix for #7"
     (pr,) = github.prs
     assert (pr["head"], pr["base"], pr["title"]) == (branch, "main", "Proposed fix for #7")
-    assert "For #7." in pr["body"] and "Found it." in pr["body"]
+    assert "For #7." in pr["body"] and "Found it." not in pr["body"]  # the comment is on the issue only
     assert "Pull request: https://github.com/o/r/pull/8" in github.sent[0]
 
 
@@ -177,13 +202,13 @@ EVIDENCE = ("o/r", 8, "Kulp evidence")
 
 def test_the_evidence_is_attached_to_the_pull_request():
     github, state = FakeGitHub(), a_run(decision=WANTS_PR)
-    post(state, deps_for(github))
+    post(state, deps_for(github, decision=WANTS_PR))
     assert github.attached == {EVIDENCE: render_evidence(state)} and len(github.sent) == 1
 
 
 def test_evidence_that_cannot_be_attached_goes_in_a_comment_once():
     github, state = FakeGitHub(fails={"attach": "404 Not Found"}), a_run(decision=WANTS_PR)
-    deps = deps_for(github)
+    deps = deps_for(github, decision=WANTS_PR)
     write = github.comment
     github.comment = lambda repo, number, body: write(repo, number, body) if number == 8 else 1 / 0
     with pytest.raises(ZeroDivisionError):  # the evidence got there, the comment on the issue did not
@@ -197,7 +222,7 @@ def test_evidence_that_cannot_be_attached_goes_in_a_comment_once():
 def test_nothing_is_attached_without_a_pull_request():
     github = FakeGitHub()
     github.cannot_compare = True
-    post(a_run(decision=WANTS_PR), deps_for(github))
+    post(a_run(decision=WANTS_PR), deps_for(github, decision=WANTS_PR))
     post(a_run(), deps_for(FakeGitHub()))
     assert github.attached == {} and len(github.sent) == 1
 
@@ -205,14 +230,21 @@ def test_nothing_is_attached_without_a_pull_request():
 @pytest.mark.parametrize("state", [a_run(), a_run(decision=WANTS_PR, fix=None)])
 def test_no_pull_request_unless_asked_for_and_there_is_a_fix(state):
     github = FakeGitHub()
-    post(state, deps_for(github))
+    post(state, deps_for(github, decision=state.decision))
     assert github.prs == [] and github.branches == [] and len(github.sent) == 1
+
+
+def test_a_default_branch_that_moves_while_the_branch_is_made_stops_the_push():
+    github = FakeGitHub()
+    github.create_branch = lambda repo, branch: github.changed.append("pkg/a.py")
+    post(a_run(decision=WANTS_PR), deps_for(github, decision=WANTS_PR))
+    assert github.pushed == [] and github.prs == [] and "moved" in github.sent[0]
 
 
 def test_files_that_changed_elsewhere_do_not_stop_the_pull_request():
     github = FakeGitHub()
     github.changed = ["README.md", "pkg/b.py"]
-    post(a_run(decision=WANTS_PR), deps_for(github))
+    post(a_run(decision=WANTS_PR), deps_for(github, decision=WANTS_PR))
     assert len(github.prs) == 1 and "```diff" not in github.sent[0]
 
 
@@ -220,7 +252,7 @@ def test_files_that_changed_elsewhere_do_not_stop_the_pull_request():
 def test_stale_base_skips_pr_and_includes_diff(changed):
     github = FakeGitHub()
     github.changed, github.cannot_compare = changed, changed is None
-    post(a_run(decision=WANTS_PR), deps_for(github))
+    post(a_run(decision=WANTS_PR), deps_for(github, decision=WANTS_PR))
     assert github.prs == [] and github.branches == [] and github.pushed == []
     assert "```diff\n-x = 0\n+x = 1\n```" in github.sent[0]
     assert "No pull request was opened" in github.sent[0] and MARKER in github.sent[0]
@@ -230,7 +262,8 @@ def test_a_diff_already_in_the_comment_is_not_repeated():
     github = FakeGitHub()
     github.changed = ["pkg/a.py"]
     comment = "Found it.\n\n```diff\n-x = 0\n+x = 1\n```"
-    post(a_run(decision=Decision(action="approve", comment=comment, open_pr=True)), deps_for(github))
+    want = Decision(action="approve", comment=comment, open_pr=True)
+    post(a_run(decision=want), deps_for(github, decision=want))
     assert github.sent[0].count("+x = 1") == 1
 
 
@@ -238,13 +271,13 @@ def test_a_diff_too_long_for_github_is_left_out():
     github = FakeGitHub()
     github.changed = ["pkg/a.py"]
     long = Fix(files={"pkg/a.py": "x"}, diff="+" + "y" * COMMENT_LIMIT, source="model")
-    post(a_run(decision=WANTS_PR, fix=long), deps_for(github))
+    post(a_run(decision=WANTS_PR, fix=long), deps_for(github, decision=WANTS_PR))
     assert len(github.sent[0]) < COMMENT_LIMIT and "No pull request was opened" in github.sent[0]
 
 
 def test_a_pull_request_already_open_does_not_stop_the_comment():
     github = FakeGitHub(fails={"pr": "422 Validation Failed: A pull request already exists for o:kulp/issue-7"})
-    out = post(a_run(decision=WANTS_PR), deps_for(github))
+    out = post(a_run(decision=WANTS_PR), deps_for(github, decision=WANTS_PR))
     assert out["status"] == "posted" and "Pull request: https://github.com/o/r/pull/8" in github.sent[0]
     assert list(github.attached) == [EVIDENCE]  # the earlier try may have stopped before attaching it
 
@@ -252,7 +285,7 @@ def test_a_pull_request_already_open_does_not_stop_the_comment():
 @pytest.mark.parametrize("what,decision", [("comments", WANTS_PR), ("pr", WANTS_PR), ("comment", WANTS_PR)])
 def test_a_failure_leaves_the_run_unposted(what, decision):
     github = FakeGitHub(fails={what: "403 Resource not accessible"})
-    deps = deps_for(github)
+    deps = deps_for(github, decision=decision)
     with pytest.raises(GitHubError):
         post(a_run(decision=decision), deps)
     assert github.sent == [] and deps.store.get("r1abcdef99")["status"] == "approved"

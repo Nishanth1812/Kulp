@@ -110,6 +110,13 @@ class MemoryStore:
         row = self.rows.get(run_id)
         return row if row and row["status"] == "awaiting_approval" else None
 
+    def waiting(self) -> list[dict]:
+        return [
+            {"id": run_id, **{name: row["payload"].get(name) for name in ("repo", "issue_number", "title")}}
+            for run_id, row in self.rows.items()
+            if row["status"] == "awaiting_approval"
+        ]
+
     def save_comment(self, run_id: str, comment: str) -> bool:
         if not (row := self._waiting(run_id)):
             return False
@@ -124,13 +131,17 @@ class MemoryStore:
         return True
 
     def reopen(self, run_id: str, problem: str = "") -> None:
-        if (row := self.rows.get(run_id)) and row["status"] != "posted":
+        if (row := self.rows.get(run_id)) and row["status"] == "approved":
             row.update(status="awaiting_approval", decision=None)
             row["payload"]["problem"] = problem
 
-    def mark(self, run_id: str, status: str, url: str = "") -> None:
-        if row := self.rows.get(run_id):
-            row.update(status=status, url=url)
+    def mark(self, run_id: str, status: str, url: str = "") -> bool:
+        if not (row := self.rows.get(run_id)):
+            return False
+        if status == "posted" and row["status"] != "approved":
+            return False
+        row.update(status=status, url=url)
+        return True
 
 
 class RepoSandbox:

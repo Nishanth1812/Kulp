@@ -39,10 +39,6 @@ class GitHub(McpSession):
     an older one would: the server swaps each tool's text for its structured form.
     """
 
-    def __init__(self, target, poster: str | None = None):
-        super().__init__(target)
-        self.poster = (poster or os.environ.get("KULP_GITHUB_LOGIN", "")).strip() or None
-
     def _call(self, tool: str, **arguments) -> str:
         result, text = self._result(tool, arguments)
         if result.is_error:

@@ -131,4 +131,5 @@ class RunState(BaseModel):
     test_after: RunResult | None = None  # the test, with the fix in place
     suite_note: str = ""  # what the project's own tests said
     decision: Decision | None = None  # the maintainer's answer
+    post_key: str = ""  # secret until posted; marks the comment as this run's
     posted_url: str = ""
