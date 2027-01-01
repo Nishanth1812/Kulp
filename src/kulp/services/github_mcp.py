@@ -6,7 +6,7 @@ from itertools import count
 
 from mcp import StdioServerParameters
 
-from kulp.sandbox.client import DOCKER_VARS
+from kulp.sandbox.client import PASSED_VARS
 from kulp.services.mcp_session import McpSession
 
 IMAGE = "ghcr.io/github/github-mcp-server:v2.4.2"  # tests/fixtures/github_mcp_tools.json was listed from it
@@ -21,7 +21,7 @@ def server_process(token: str) -> StdioServerParameters:
     """The official image, limited to TOOLS. Use a fine-grained token for the one repository."""
     if not token:
         raise ValueError("posting needs a GitHub token: set GITHUB_TOKEN")
-    env = {name: os.environ[name] for name in DOCKER_VARS if name in os.environ}
+    env = {name: os.environ[name] for name in PASSED_VARS if name in os.environ}
     env["GITHUB_PERSONAL_ACCESS_TOKEN"] = token  # named in the arguments, its value only in the environment
     arguments = ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "-e", f"GITHUB_TOOLS={','.join(TOOLS)}"]
     return StdioServerParameters(command="docker", args=[*arguments, IMAGE], env=env)
@@ -38,6 +38,10 @@ class GitHub(McpSession):
     Replies are read in the form a client with a current protocol gets, which is not the plain list and `url`
     an older one would: the server swaps each tool's text for its structured form.
     """
+
+    def __init__(self, target, poster: str | None = None):
+        super().__init__(target)
+        self.poster = (poster or os.environ.get("KULP_GITHUB_LOGIN", "")).strip() or None
 
     def _call(self, tool: str, **arguments) -> str:
         result, text = self._result(tool, arguments)

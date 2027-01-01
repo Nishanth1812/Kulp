@@ -10,7 +10,11 @@ from mcp import StdioServerParameters
 from kulp.models import InstallResult, RunResult, Workspace
 from kulp.services.mcp_session import McpSession
 
-DOCKER_VARS = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
+# What the server needs to reach Docker and, behind a proxy, the internet. Never a key or a token.
+PASSED_VARS = (
+    "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "SSL_CERT_FILE",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+)  # fmt: skip
 
 
 class SandboxError(RuntimeError):
@@ -23,7 +27,7 @@ def server_process(workdir: Path) -> StdioServerParameters:
     The MCP library passes on only basic variables such as PATH, so the server,
     and everything it starts, never sees a model key or a GitHub token.
     """
-    env = {name: os.environ[name] for name in DOCKER_VARS if name in os.environ}
+    env = {name: os.environ[name] for name in PASSED_VARS if name in os.environ}
     env["KULP_WORKDIR"] = str(workdir)
     env["GIT_TERMINAL_PROMPT"] = "0"  # fail, rather than wait for a password nobody will type
     return StdioServerParameters(command=sys.executable, args=["-m", "kulp.sandbox.server"], env=env)

@@ -92,6 +92,18 @@ class FakeDocker:
         return [argv[1] for argv, _ in self.calls]
 
 
+def test_a_suite_of_only_skipped_tests_says_so_and_a_missing_class_name_stays_readable():
+    assert parse_junit(SUITE.format('<testcase classname="t" name="a"><skipped/></testcase>')).message == "Every test was skipped"
+    xml = SUITE.format('<testcase name="a"><failure message="ValueError: x"/></testcase>')
+    assert parse_junit(xml).failed_ids == ["::a"]
+
+
+def test_run_test_caps_the_time_it_is_asked_for(tmp_path):
+    docker = FakeDocker()
+    run_test("w1", "tests/test_kulp_1.py", "code", tmp_path, timeout_s=10**6, run=docker)
+    assert str(docker.argv("run")).count(f"'{1800 + 30}'") == 1
+
+
 def test_run_test_reports_the_result_and_log(tmp_path):
     docker = FakeDocker(xml=failure("ValueError: bad"))
     result = run_test("w1", "tests/test_kulp_1.py", "code", tmp_path, run=docker)
@@ -127,7 +139,7 @@ def test_only_the_whole_suite_gets_a_time_limit_per_test(tmp_path, path, limited
 
 
 @pytest.mark.parametrize(
-    "path", ["../test_kulp_1.py", "/etc/test_kulp_1.py", "setup.py", "tests/conftest.py", "-x/test_kulp_1.py"]
+    "path", ["../test_kulp_1.py", "/etc/test_kulp_1.py", "C:/x/test_kulp_1.py", "", "setup.py", "tests/conftest.py", "-x/test_kulp_1.py"]
 )
 def test_run_test_refuses_bad_path(tmp_path, path):
     with pytest.raises(ValueError, match="path"):
@@ -441,12 +453,16 @@ def test_checking_out_a_strangers_project_runs_none_of_its_hooks(tmp_path, monke
         ("<=3.12", "2026-01-01T00:00:00Z", "3.12"),
         (None, "2026-12-01T00:00:00Z", "3.13"),  # 3.14 cannot be fetched properly yet
         (None, "2015-01-01T00:00:00Z", "3.8"),  # older than the oldest we can fetch
-        ("<3.0", "2022-01-15T00:00:00Z", "3.8"),  # nothing fits: let the install say why
+        ("<3.0", "2022-01-15T00:00:00Z", None),  # nothing fits: install fails clearly
         ("not a version rule", "2022-01-15T00:00:00Z", "3.9"),
     ],
 )
 def test_pick_python(requires, date, want):
-    assert docker.pick_python(requires, date) == want
+    if want is None:
+        with pytest.raises(ValueError, match="No supported Python"):
+            docker.pick_python(requires, date)
+    else:
+        assert docker.pick_python(requires, date) == want
 
 
 def test_env_key_ignores_order_and_comments():
@@ -474,7 +490,8 @@ class DatedDocker(FakeDocker):
         if argv[1] == "start" and "uv pip compile" in script:
             if self.refuses and self.refuses in script:
                 return subprocess.CompletedProcess(argv, 1, b"", b"no solution found")
-            return subprocess.CompletedProcess(argv, 0, f"{self.creates()[-1][-1]}\n{self.pins}".encode(), b"")
+            marker = self.creates()[-1][-1]
+            return subprocess.CompletedProcess(argv, 0, f"{marker}\n{self.pins}".encode(), b"")
         return done
 
     def creates(self):
@@ -508,6 +525,20 @@ def test_dated_install_falls_back_to_a_plain_install(tmp_path):
     editable, plain = command.split(" || ")
     assert editable.endswith("-e /src") and plain.strip().endswith(" /src") and " -e " not in plain
     assert f"--exclude-newer {DATE}" in plain and "--no-deps" in plain
+
+
+def test_the_shared_environment_gets_the_projects_dependencies(tmp_path):
+    workspace(tmp_path, '[project]\ndependencies = ["six"]\n')
+    docker = DatedDocker(pins="pytest==7.0.0\nsix==1.16.0\n")
+    assert install("w1", tmp_path, DATE, run=docker).ok
+    assert docker.pinned_files == ["pytest==7.0.0\nsix==1.16.0\n"]
+
+
+def test_the_project_is_left_out_of_its_own_environment(tmp_path):
+    workspace(tmp_path, '[project]\nname = "My_Lib"\n')
+    docker = DatedDocker(pins="my-lib==2.0\nsix==1.16.0\n")
+    assert install("w1", tmp_path, DATE, run=docker).ok
+    assert docker.pinned_files == ["six==1.16.0\n"]
 
 
 def test_the_shared_environment_never_sees_the_project(tmp_path):
@@ -550,7 +581,7 @@ def test_the_project_itself_is_left_out_of_the_package_list(tmp_path):
 
 @pytest.mark.parametrize(
     "line",
-    ["--index-url https://evil.example/simple", "pkg @ https://evil.example/pkg.whl", "six==1.16.0 \\", "-r /x", "six", "-e ./other", "-e ..", "./six"],
+    ["--index-url https://evil.example/simple", "pkg @ https://evil.example/pkg.whl", "six==1.16.0 \\", "-r /x", "six", "-e ./other", "-e ..", "./six", "six==1 ; --index-url https://evil.example"],
 )
 def test_a_package_list_with_anything_but_exact_versions_is_refused(tmp_path, line):
     workspace(tmp_path)
