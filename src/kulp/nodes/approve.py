@@ -1,12 +1,13 @@
 """Fifth and sixth steps: put the result where a maintainer can see it, then wait for their answer."""
 
 import logging
+import secrets
 
 from langgraph.types import interrupt
 
 from kulp.deps import Deps
 from kulp.models import Decision, RunState
-from kulp.nodes.post import render_comment
+from kulp.nodes.post import render_comment, render_evidence
 
 log = logging.getLogger(__name__)
 
@@ -37,10 +38,11 @@ def publish_review(state: RunState, deps: Deps) -> dict:
             "model": state.model,
             "tested": [plain(tried) for tried in state.tested],
             "comment": render_comment(state),
+            "evidence": render_evidence(state),
         },
     )
     log.info("Run %s is waiting for approval", state.run_id)
-    return {"status": "awaiting_approval"}
+    return {"status": "awaiting_approval", "post_key": secrets.token_hex(16)}
 
 
 def decided(decision: dict) -> dict:

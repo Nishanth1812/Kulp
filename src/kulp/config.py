@@ -34,7 +34,7 @@ class Settings(BaseModel):
     workdir: Path = Path.home() / ".cache" / "kulp"
     repeats: int = 3  # test runs per commit when bisecting
     context_chars: int = Field(12_000, ge=1000)  # largest prompt sent to the model
-    attempts: int = Field(8, ge=1)  # model samples per step
+    attempts: int = Field(8, ge=1, le=64)  # model samples per step
     model_timeout_s: float = Field(600, gt=0)  # longest wait for one reply, retries included
     github_token: str | None = Field(None, repr=False)
     database_url: str | None = Field(None, repr=False)
@@ -52,6 +52,9 @@ class Settings(BaseModel):
             raise ValueError(f"KULP_PROVIDER must be one of: {', '.join(PROVIDERS)}")
         # A blank line in .env means "use the default".
         optional = {field: env[name] for field, name in OPTIONAL.items() if env.get(name)}
+        workdir = optional.get("workdir")
+        if workdir is not None:
+            optional = {**optional, "workdir": Path(workdir).expanduser().resolve()}
         return cls(
             provider=provider,
             model=need("KULP_MODEL"),

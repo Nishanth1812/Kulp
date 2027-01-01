@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 import urllib.request
 from collections.abc import Callable
 from datetime import datetime
@@ -46,12 +47,22 @@ def _send(path: str, token: str | None, request: urllib.request.Request, read: C
             raise RuntimeError(f"GitHub request {path} failed: the token holds characters no token has")
         # Unredirected, so urllib never copies the token to another address by itself.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
-    try:
-        with _opener.open(request, timeout=30) as response:
-            return read(response)
-    # OSError covers HTTP errors, no network and timeouts; the others, a reply that is cut off or not what was asked for
-    except (OSError, HTTPException, ValueError) as error:
-        raise RuntimeError(f"GitHub request {path} failed: {error}") from error
+    tries = 3 if request.get_method() == "GET" else 1  # a write may have happened even if its answer was lost
+    for attempt in range(1, tries + 1):
+        try:
+            with _opener.open(request, timeout=30) as response:
+                return read(response)
+        # OSError covers HTTP errors, no network and timeouts; the others, a reply cut off or not what was asked for
+        except (OSError, HTTPException, ValueError) as error:
+            status = getattr(error, "code", None)
+            wait = (getattr(error, "headers", None) or {}).get("Retry-After")
+            if status == 429 or (status == 403 and wait):
+                later = f"try again in {wait} seconds" if wait else "try again later"
+                raise RuntimeError(f"GitHub request {path} was rate limited: {later}") from error
+            passing = isinstance(error, OSError) and (status is None or status >= 500)
+            if attempt == tries or not passing:
+                raise RuntimeError(f"GitHub request {path} failed: {error}") from error
+            time.sleep(attempt)
 
 
 def _get_json(path: str, token: str | None):
@@ -85,8 +96,14 @@ def fetch_issue(
     issue = get(path, token)
     if "pull_request" in issue:  # GitHub serves pull requests from the issues address too
         raise ValueError(f"{owner}/{repo}#{number} is a pull request, not an issue")
-    # shortcut: first 100 comments only, read more pages when an issue needs them
-    comments = get(f"{path}/comments", token)
+    comments = []
+    for page in range(1, 51):
+        batch = get(f"{path}/comments?page={page}", token)
+        if not batch:
+            break
+        comments.extend(batch)
+        if len(batch) < 100:
+            break
     if as_of:
         cutoff = datetime.fromisoformat(as_of)
         comments = [c for c in comments if datetime.fromisoformat(c["updated_at"]) < cutoff]
@@ -105,7 +122,7 @@ def changed_files(
     repo: str, base: str, head: str, token: str | None = None, get: Callable = _get_json
 ) -> list[str] | None:
     """The files changed from `base` to `head`, or None if GitHub cannot say."""
-    found = get(f"/repos/{repo}/compare/{base}...{quote(head)}", token)
+    found = get(f"/repos/{repo}/compare/{quote(base)}...{quote(head)}", token)
     files = found.get("files", [])
     # Rewritten history compares from an older point, and no more than 300 files are listed.
     if found["status"] not in ("ahead", "identical") or len(files) >= 300:
@@ -117,7 +134,9 @@ def pull_request_url(repo: str, branch: str, token: str | None = None, get: Call
     """The address of the pull request opened from this branch of `repo`."""
     head = f"{repo.partition('/')[0]}:{branch}"
     if found := get(f"/repos/{repo}/pulls?state=all&head={quote(head)}", token):
-        return found[0]["html_url"]
+        # An open one first, else the newest: an older closed one may come from the same branch.
+        best = min(found, key=lambda one: (one.get("state") != "open", -one.get("number", 0)))
+        return best["html_url"]
     raise RuntimeError(f"GitHub shows no pull request from branch {branch}")
 
 
@@ -139,4 +158,11 @@ def dispatch_resume(repo: str, token: str, run_id: str) -> None:
 def render_markdown(text: str, repo: str, token: str | None = None) -> str:
     """The HTML GitHub shows for a comment on `repo`. GitHub has already made it safe. Nothing is posted."""
     request = _with_body("POST", "/markdown", {"text": text, "mode": "gfm", "context": repo})
-    return _send("/markdown", token, request, lambda response: response.read().decode())
+
+    def html(response) -> str:
+        # What comes back goes on the review page as it is, so it must at least claim to be HTML.
+        if response.headers.get_content_type() != "text/html":
+            raise ValueError(f"the answer is {response.headers.get_content_type()}, not HTML")
+        return response.read().decode()
+
+    return _send("/markdown", token, request, html)

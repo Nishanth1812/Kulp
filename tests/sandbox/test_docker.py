@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -91,6 +92,18 @@ class FakeDocker:
         return [argv[1] for argv, _ in self.calls]
 
 
+def test_a_suite_of_only_skipped_tests_says_so_and_a_missing_class_name_stays_readable():
+    assert parse_junit(SUITE.format('<testcase classname="t" name="a"><skipped/></testcase>')).message == "Every test was skipped"
+    xml = SUITE.format('<testcase name="a"><failure message="ValueError: x"/></testcase>')
+    assert parse_junit(xml).failed_ids == ["::a"]
+
+
+def test_run_test_caps_the_time_it_is_asked_for(tmp_path):
+    docker = FakeDocker()
+    run_test("w1", "tests/test_kulp_1.py", "code", tmp_path, timeout_s=10**6, run=docker)
+    assert str(docker.argv("run")).count(f"'{1800 + 30}'") == 1
+
+
 def test_run_test_reports_the_result_and_log(tmp_path):
     docker = FakeDocker(xml=failure("ValueError: bad"))
     result = run_test("w1", "tests/test_kulp_1.py", "code", tmp_path, run=docker)
@@ -126,7 +139,7 @@ def test_only_the_whole_suite_gets_a_time_limit_per_test(tmp_path, path, limited
 
 
 @pytest.mark.parametrize(
-    "path", ["../test_kulp_1.py", "/etc/test_kulp_1.py", "setup.py", "tests/conftest.py", "-x/test_kulp_1.py"]
+    "path", ["../test_kulp_1.py", "/etc/test_kulp_1.py", "C:/x/test_kulp_1.py", "", "setup.py", "tests/conftest.py", "-x/test_kulp_1.py"]
 )
 def test_run_test_refuses_bad_path(tmp_path, path):
     with pytest.raises(ValueError, match="path"):
@@ -316,6 +329,53 @@ def test_checkout_sees_commits_made_after_the_first_clone(tmp_path, repo):
     assert checkout(str(repo), "HEAD", tmp_path / "work").commit == second
 
 
+def cloning(before):
+    """subprocess.run, with `before(argv)` called first whenever a mirror is about to be cloned."""
+
+    def run(argv, **kwargs):
+        if "--mirror" in argv:
+            before(argv)
+        return subprocess.run(argv, **kwargs)
+
+    return run
+
+
+def test_checkout_does_not_use_a_mirror_another_process_is_still_cloning(tmp_path, repo):
+    other = []
+
+    def meanwhile(argv):  # a second checkout starts while the first one is half way through cloning
+        Path(argv[-1]).mkdir(parents=True)
+        (Path(argv[-1]) / "half").write_text("")
+        other.append(checkout(repo.as_uri(), "HEAD", tmp_path / "work"))
+        shutil.rmtree(argv[-1])  # the first clone carries on
+
+    ws = checkout(repo.as_uri(), "HEAD", tmp_path / "work", run=cloning(meanwhile))
+    assert ws.commit == other[0].commit == git(repo, "rev-parse", "HEAD")
+
+
+def test_checkout_uses_the_mirror_another_process_finished_first(tmp_path, repo):
+    other = []
+
+    def meanwhile(argv):
+        other.append(checkout(repo.as_uri(), "HEAD", tmp_path / "work"))
+
+    ws = checkout(repo.as_uri(), "HEAD", tmp_path / "work", run=cloning(meanwhile))
+    assert ws.commit == other[0].commit
+    assert len(list((tmp_path / "work" / "mirrors").iterdir())) == 1  # nothing left over
+
+
+def test_checkout_recovers_from_a_clone_that_was_cut_off(tmp_path, repo):
+    def cut_off(argv):
+        Path(argv[-1]).mkdir(parents=True)
+        (Path(argv[-1]) / "half").write_text("")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        checkout(repo.as_uri(), "HEAD", tmp_path / "work", run=cloning(cut_off))
+    ws = checkout(repo.as_uri(), "HEAD", tmp_path / "work")
+    assert ws.commit == git(repo, "rev-parse", "HEAD")
+
+
 def test_checkout_leaves_no_trace_of_this_machine(tmp_path, repo):
     ws = checkout(str(repo), "HEAD", tmp_path / "work")
     git_dir = tmp_path / "work" / "ws" / ws.id / ".git"
@@ -391,14 +451,18 @@ def test_checking_out_a_strangers_project_runs_none_of_its_hooks(tmp_path, monke
         (">=3.8.1", "2020-08-01T00:00:00Z", "3.8"),
         ("<3.12,>=3.8", "2026-01-01T00:00:00Z", "3.11"),
         ("<=3.12", "2026-01-01T00:00:00Z", "3.12"),
-        (None, "2026-12-01T00:00:00Z", "3.13"),  # 3.14 cannot be fetched properly yet
+        (None, "2026-12-01T00:00:00Z", "3.14"),
         (None, "2015-01-01T00:00:00Z", "3.8"),  # older than the oldest we can fetch
-        ("<3.0", "2022-01-15T00:00:00Z", "3.8"),  # nothing fits: let the install say why
+        ("<3.0", "2022-01-15T00:00:00Z", None),  # nothing fits: install fails clearly
         ("not a version rule", "2022-01-15T00:00:00Z", "3.9"),
     ],
 )
 def test_pick_python(requires, date, want):
-    assert docker.pick_python(requires, date) == want
+    if want is None:
+        with pytest.raises(ValueError, match="No supported Python"):
+            docker.pick_python(requires, date)
+    else:
+        assert docker.pick_python(requires, date) == want
 
 
 def test_env_key_ignores_order_and_comments():
@@ -410,9 +474,10 @@ def test_env_key_ignores_order_and_comments():
 class DatedDocker(FakeDocker):
     """Also answers the package list step with `pins`, and says whether the environment exists."""
 
-    def __init__(self, pins="six==1.16.0\n", cached=False, **kwargs):
+    def __init__(self, pins="six==1.16.0\n", cached=False, refuses=None, **kwargs):
         super().__init__(**kwargs)
         self.pins, self.cached, self.pinned_files = pins, cached, []
+        self.refuses = refuses  # a package list step asking for this fails
 
     def __call__(self, argv, **kwargs):
         done = super().__call__(argv, **kwargs)
@@ -421,8 +486,12 @@ class DatedDocker(FakeDocker):
         if argv[1] == "cp" and self.copies and "pins.txt" in self.copies[-1][1]:
             assert self.copies[-1][0] == "/tmp"
             self.pinned_files.append(self.copies[-1][1]["pins.txt"][1].decode("utf-8"))
-        if argv[1] == "start" and len(self.creates()) == 1:
-            return subprocess.CompletedProcess(argv, 0, f"{self.creates()[0][-1]}\n{self.pins}".encode(), b"")
+        script = self.creates()[-1][self.creates()[-1].index("-c") + 1] if self.creates() else ""
+        if argv[1] == "start" and "uv pip compile" in script:
+            if self.refuses and self.refuses in script:
+                return subprocess.CompletedProcess(argv, 1, b"", b"no solution found")
+            marker = self.creates()[-1][-1]
+            return subprocess.CompletedProcess(argv, 0, f"{marker}\n{self.pins}".encode(), b"")
         return done
 
     def creates(self):
@@ -458,6 +527,20 @@ def test_dated_install_falls_back_to_a_plain_install(tmp_path):
     assert f"--exclude-newer {DATE}" in plain and "--no-deps" in plain
 
 
+def test_the_shared_environment_gets_the_projects_dependencies(tmp_path):
+    workspace(tmp_path, '[project]\ndependencies = ["six"]\n')
+    docker = DatedDocker(pins="pytest==7.0.0\nsix==1.16.0\n")
+    assert install("w1", tmp_path, DATE, run=docker).ok
+    assert docker.pinned_files == ["pytest==7.0.0\nsix==1.16.0\n"]
+
+
+def test_the_project_is_left_out_of_its_own_environment(tmp_path):
+    workspace(tmp_path, '[project]\nname = "My_Lib"\n')
+    docker = DatedDocker(pins="my-lib==2.0\nsix==1.16.0\n")
+    assert install("w1", tmp_path, DATE, run=docker).ok
+    assert docker.pinned_files == ["six==1.16.0\n"]
+
+
 def test_the_shared_environment_never_sees_the_project(tmp_path):
     workspace(tmp_path)
     docker = DatedDocker()
@@ -489,7 +572,7 @@ def test_dated_install_survives_a_strange_pyproject(tmp_path, pyproject):
 
 def test_the_project_itself_is_left_out_of_the_package_list(tmp_path):
     workspace(tmp_path)
-    own = "-e file:///src\n/src[dev,test]\n./src\nmylib @ file:///src\n    # via -r reqs.in\n"
+    own = "-e file:///src\n/src[dev,test]\n./src\nmylib @ file:///src\n    # via -r reqs.in\n-e .\n-e .[socks]\n.\n"
     marked = 'colorama==0.4.6 ; sys_platform == "win32"\n'
     docker = DatedDocker(pins=own + "six==1.16.0\n" + marked)
     assert install("w1", tmp_path, DATE, run=docker).ok
@@ -498,14 +581,14 @@ def test_the_project_itself_is_left_out_of_the_package_list(tmp_path):
 
 @pytest.mark.parametrize(
     "line",
-    ["--index-url https://evil.example/simple", "pkg @ https://evil.example/pkg.whl", "six==1.16.0 \\", "-r /x", "six"],
+    ["--index-url https://evil.example/simple", "pkg @ https://evil.example/pkg.whl", "six==1.16.0 \\", "-r /x", "six", "-e ./other", "-e ..", "./six", "six==1 ; --index-url https://evil.example"],
 )
 def test_a_package_list_with_anything_but_exact_versions_is_refused(tmp_path, line):
     workspace(tmp_path)
     docker = DatedDocker(pins=f"six==1.16.0\n{line}\n")
     result = install("w1", tmp_path, DATE, run=docker)
     assert not result.ok and "package list" in result.log_tail
-    assert len(docker.creates()) == 1
+    assert len(docker.creates()) == 2  # the full list and the smaller one, and nothing built from either
 
 
 @pytest.mark.parametrize(
@@ -544,6 +627,113 @@ def test_dated_install_without_a_package_list_fails(tmp_path):
     workspace(tmp_path)
     result = install("w1", tmp_path, DATE, run=FakeDocker())  # prints nothing
     assert not result.ok and "package list" in result.log_tail
+
+
+def test_the_package_list_is_made_from_the_project_folder_without_its_uv_settings():
+    # A requirements file saying "-e ." means the project, and [tool.uv] must not change what is resolved.
+    script = docker._list_script("3.12", DATE, "")
+    assert "cd /src\n" in script and "--no-config" in script
+    assert "-o /tmp/pins.txt /tmp/wanted.in" in script
+
+
+def test_dated_install_asks_for_less_when_everything_cannot_be_resolved(tmp_path):
+    workspace(tmp_path)
+    fake = DatedDocker(refuses="dev]")
+    assert install("w1", tmp_path, DATE, run=fake).ok
+    scripts = [argv[argv.index("-c") + 1] for argv in fake.creates()[:2]]
+    assert "/src[test,tests,testing,dev]" in scripts[0] and "each_requirements_file add" in scripts[0]
+    assert "/src[test,tests,testing]" in scripts[1] and "each_requirements_file add" not in scripts[1]
+    assert fake.pinned_files == ["six==1.16.0\n"]
+
+
+def test_dated_install_fails_when_even_the_smaller_list_cannot_be_resolved(tmp_path):
+    workspace(tmp_path)
+    fake = DatedDocker(refuses="uv pip compile")
+    result = install("w1", tmp_path, DATE, run=fake)
+    assert not result.ok and "no solution found" in result.log_tail
+    assert len(fake.creates()) == 2
+
+
+def test_the_smaller_list_keeps_the_test_groups_and_drops_the_dev_group(tmp_path):
+    workspace(tmp_path, '[dependency-groups]\ntests = ["pytest"]\ndev = ["furo"]\n')
+    fake = DatedDocker(refuses="dev]")
+    assert install("w1", tmp_path, DATE, run=fake).ok
+    full, smaller = [argv[argv.index("-c") + 1] for argv in fake.creates()[:2]]
+    assert "pyproject.toml:dev" in full
+    assert "pyproject.toml:tests" in smaller and "pyproject.toml:dev" not in smaller
+
+
+def test_an_install_without_a_date_keeps_the_test_groups_when_dev_is_dropped(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ntests = []\ndev = []\n', encoding="utf-8")
+    full, smaller = docker._install_script(tmp_path).split("||", 1)
+    assert "pyproject.toml:dev" in full
+    smaller = smaller.split("\n")[1]
+    assert "pyproject.toml:tests" in smaller and "pyproject.toml:dev" not in smaller
+
+
+def run_install_script(tmp_path, script, files, refuses=None):
+    """Run an install script with a stand-in for uv. Gives (exit code, everything uv was asked for)."""
+    source, scratch, tools = tmp_path / "src", tmp_path / "scratch", tmp_path / "tools"
+    for folder in (source, scratch, tools):
+        folder.mkdir()
+    write_files(source, dict.fromkeys(files, "x\n"))
+    log = tmp_path / "asked"
+    stand_in = tools / "uv"
+    stand_in.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = venv ] && exit 0\n'
+        'out=; previous=; for a; do [ "$previous" = -o ] && out="$a"; previous="$a"; done\n'
+        'if [ -n "$out" ]; then asked=$(cat "$previous"); cp "$previous" "$out"; else asked="$*"; fi\n'
+        f'printf "%s\\n" "$asked" >> "{log}"\n'
+        + (f'case "$asked" in *"{refuses}"*) exit 1;; esac\n' if refuses else "")
+    )
+    stand_in.chmod(0o755)
+    script = script.replace("/tmp/", "@scratch/").replace("/src", str(source)).replace("@scratch", str(scratch))
+    env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run(["sh", "-c", script, "sh", "MARK"], cwd=source, env=env, capture_output=True)
+    return done.returncode, log.read_text().replace(f"{source}/", "")
+
+
+TEST_FILES = {
+    "requirements.txt",
+    "requirements-dev.txt",
+    "requirements-tests.txt",
+    "requirements/tests.in",
+    "requirements/testing.txt",
+    "requirements/requirements-tests.txt",
+}
+OTHER_FILES = {"requirements-docs.txt", "requirements/tests.txt", "requirements/docs.txt", "requirements/tests-min.txt"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the sandbox is always Linux")
+@pytest.mark.parametrize("which", ["listed", "installed"])
+def test_the_projects_test_requirement_files_are_used(tmp_path, which):
+    script = docker._list_script("3.12", DATE, "") if which == "listed" else docker._install_script(tmp_path / "x")
+    code, asked = run_install_script(tmp_path, script, TEST_FILES | OTHER_FILES)
+    assert code == 0
+    # "tests.in" says what is wanted, so the pinned "tests.txt" made from it is left alone.
+    assert {words[-1] for line in asked.splitlines() if "-r " in line and (words := line.split())} == TEST_FILES
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the sandbox is always Linux")
+def test_an_install_without_a_date_goes_on_when_the_dev_extra_cannot_be_installed(tmp_path):
+    code, asked = run_install_script(tmp_path, docker._install_script(tmp_path / "x"), [], refuses="dev]")
+    assert code == 0 and "[test,tests,testing] pytest" in asked
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the sandbox is always Linux")
+def test_an_install_without_a_date_goes_on_when_a_requirements_file_is_broken(tmp_path):
+    files = ["requirements.txt", "requirements-dev.txt"]
+    code, asked = run_install_script(
+        tmp_path, docker._install_script(tmp_path / "x"), files, refuses="requirements.txt"
+    )
+    assert code == 0 and "requirements-dev.txt" in asked
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the sandbox is always Linux")
+def test_an_install_without_a_date_fails_when_the_project_cannot_be_installed(tmp_path):
+    code, _ = run_install_script(tmp_path, docker._install_script(tmp_path / "x"), [], refuses="pytest")
+    assert code != 0
 
 
 def test_a_folder_is_cloned_directly_with_every_commit_in_it(tmp_path):

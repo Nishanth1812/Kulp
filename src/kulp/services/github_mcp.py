@@ -6,10 +6,14 @@ from itertools import count
 
 from mcp import StdioServerParameters
 
-from kulp.sandbox.client import DOCKER_VARS
+from kulp.sandbox.client import PASSED_VARS
 from kulp.services.mcp_session import McpSession
 
-IMAGE = "ghcr.io/github/github-mcp-server:v2.4.2"  # tests/fixtures/github_mcp_tools.json was listed from it
+# Pinned by digest, as a tag can be moved. tests/fixtures/github_mcp_tools.json was listed from it.
+IMAGE = (
+    "ghcr.io/github/github-mcp-server:v2.4.2"
+    "@sha256:ee8e77d5aef64020a222d95900fc91064259dfd683b71db315c79a618d8eec97"
+)
 TOOLS = ("issue_read", "add_issue_comment", "create_branch", "push_files", "create_pull_request")
 
 
@@ -21,7 +25,7 @@ def server_process(token: str) -> StdioServerParameters:
     """The official image, limited to TOOLS. Use a fine-grained token for the one repository."""
     if not token:
         raise ValueError("posting needs a GitHub token: set GITHUB_TOKEN")
-    env = {name: os.environ[name] for name in DOCKER_VARS if name in os.environ}
+    env = {name: os.environ[name] for name in PASSED_VARS if name in os.environ}
     env["GITHUB_PERSONAL_ACCESS_TOKEN"] = token  # named in the arguments, its value only in the environment
     arguments = ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "-e", f"GITHUB_TOOLS={','.join(TOOLS)}"]
     return StdioServerParameters(command="docker", args=[*arguments, IMAGE], env=env)

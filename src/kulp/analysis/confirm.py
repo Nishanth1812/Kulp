@@ -1,8 +1,14 @@
 """Check a suspect commit from three sides before naming it."""
 
+import re
 from collections.abc import Callable
 
-from kulp.services.gitrepo import commit_date, full_sha, revert_on
+from kulp.services.gitrepo import changed_paths, commit_date, full_sha, revert_on
+
+# Files that cannot change what a program does.
+DOCUMENT = re.compile(
+    r"^docs?/|\.(md|rst)$|(^|/)(LICENSE|AUTHORS|NOTICE|CHANGELOG|CHANGES|HISTORY)(\.txt)?$", re.IGNORECASE
+)
 
 
 def confirm(repo_dir: str, head: str, culprit: str, evaluate: Callable) -> tuple[bool, str, bool]:
@@ -14,6 +20,10 @@ def confirm(repo_dir: str, head: str, culprit: str, evaluate: Callable) -> tuple
         return False, f'the test does not fail at the suspect (it is "{verdict}")', False
     if (verdict := evaluate(full_sha(repo_dir, f"{culprit}^"))) != "good":
         return False, f'the test does not pass just before the suspect (it is "{verdict}")', False
+    changed = changed_paths(repo_dir, f"{culprit}^", culprit)
+    if changed and all(DOCUMENT.search(path) for _, path in changed):
+        why = "the suspect changes only documents, so something outside the code broke it, such as a dependency"
+        return False, why, False
     undone = revert_on(repo_dir, head, culprit)
     if undone is None:
         return False, "the suspect could not be undone: the revert conflicts with later changes", True

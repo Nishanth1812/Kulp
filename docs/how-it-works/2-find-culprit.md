@@ -69,7 +69,7 @@ flowchart LR
 ```
 
 1. **Python.** The newest one the project allows that was at least 180 days old on the commit's date (`pick_python`).
-2. **List.** `uv pip compile --exclude-newer <date>` writes down every package and its exact version.
+2. **List.** `uv pip compile --exclude-newer <date>` writes down every package and its exact version. It runs from inside the project, so that `-e .` in a requirements file means the project, and ignores the project's own `uv` settings. If that gives no usable list, it is tried once more without `dev` extras and requirements files.
 3. **Environment.** Installing packages is the slow part, so the result is kept as an image named after the list (`env_key`). Commits that need the same packages share it.
 4. **Project.** Added on top, without dependencies.
 
@@ -154,6 +154,8 @@ The undone version is a new commit dated today, so it is installed with HEAD's d
 **Why nothing cleverer.** Two ways of forcing a revert through were tried, and each named a wrong commit in a history built to catch it (see below). A revert that keeps later text is a *three-way merge*: it compares the common starting point with both sides, so a change can only land where that code now is, and it never overwrites newer work.
 
 **A suspect that could not be confirmed.** When the first two checks hold and only the third does not, the answer is still "not sure", and the commit is printed as `Suspect, not confirmed`. It may well be right: too much was built on it to take it out. It may also be wrong, as in the library example above, so nothing later treats it as an answer.
+
+**A commit that changes only documents** is never named, not even as a suspect. A README cannot break a test. When the test flips there, something outside the code changed, usually a dependency released between the two commit dates. The benchmark turned up a real one: a commit adding a comma to a README.
 
 The same happens when all three checks hold but the test also fails on the release the reporter says works. The commit found is then older than that release, which contradicts the report, so either the test or the report is wrong.
 

@@ -86,7 +86,12 @@ class OpenAIStyleLLM:
         self.provider = settings.provider
         self.timeout_s = settings.model_timeout_s
         # The client waits and retries by itself on rate limits and server errors.
-        self.client = client or OpenAI(api_key=settings.llm_api_key, base_url=base_url, max_retries=5)
+        self.client = client or OpenAI(
+            api_key=settings.llm_api_key,
+            base_url=base_url,
+            max_retries=5,
+            timeout=settings.model_timeout_s,
+        )
 
     def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -125,13 +130,14 @@ class GeminiLLM:
         self.client = client or genai.Client(
             api_key=settings.llm_api_key,
             http_options=types.HttpOptions(
-                timeout=600_000,  # milliseconds
+                timeout=int(settings.model_timeout_s * 1000),
                 retry_options=types.HttpRetryOptions(attempts=6),
             ),
         )
 
     def complete(self, system: str, user: str, name: str, temperature: float = 0.0) -> str:
-        # `temperature` is ignored: newer Gemini models do not accept it.
+        # `temperature` is ignored: newer Gemini models do not accept it. Their default samples, so
+        # repeated questions (the judge's three votes) are still separate answers.
         # Google's library is not traced automatically, so record the call here.
         with get_client().start_as_current_observation(
             as_type="generation", name=name, model=self.model, input=[system, user]

@@ -150,7 +150,7 @@ The page imports Flask, the run table and two small GitHub calls, so it can be d
 
 **This page is what stands between the model's words and your GitHub account**, so:
 
-- A password signs you in (12 characters at least; use 20 or more). The key that signs the cookie must be 32 at least, because whoever guesses it needs no password.
+- A password of 20 characters or more signs you in. The key that signs the cookie must be 32 at least, because whoever guesses it needs no password.
 - Every decision carries a token from your session, so another site cannot post the form for you. The cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` everywhere except `kulp serve`, which listens on your machine only.
 - The issue, the test and the model's text are all untrusted. They are escaped, and the page allows no script at all. The preview is the one piece of HTML shown as it is: GitHub has cleaned it, and the ban on scripts still holds.
 - No other site may frame the page, so nobody can trick a click onto Approve.
@@ -189,7 +189,7 @@ The server offers dozens of tools. `GITHUB_TOOLS` limits it to the five Kulp cal
 
 **Exactly once.** Posting can fail half way and be tried again, or two `resume` calls can overlap. Three things stop a double post:
 
-1. The comment ends with `<!-- kulp-run:<id> -->`, invisible on GitHub. If a comment with it is there, nothing more is posted.
+1. The comment ends with `<!-- kulp-run:<id>:<key> -->`, invisible on GitHub. The key is random and made when the run is saved, so a stranger cannot plant the marker first. If a comment with it is there and holds the approved text, nothing more is posted; if it holds something else, posting stops with an error.
 2. Checking and posting happen under a database lock for that run, so two callers take turns. The lock lasts as long as one transaction, which works behind a connection pooler, and goes if the process dies.
 3. A branch or pull request left by an earlier try is accepted as it is, and still gets its evidence.
 
@@ -233,7 +233,7 @@ Two bugs with a known culprit (`click` issue 1980 and `pyparsing` issue 695), ea
 The whole path, on a small test repository with a bug planted in an old commit, with the weak free model (`liquid/lfm-3-1.7b`), Postgres 17 and the real GitHub:
 
 - It named the right commit, explained it correctly and found a fix on the first attempt, in about four minutes. The fix works but is untidy: it imports `re` and defines a table again inside the function.
-- GitHub showed nothing until Approve was clicked. Then there was exactly one comment and one draft pull request.
+- GitHub showed nothing until Approve was clicked. Then there was exactly one comment and one pull request (a draft then; Kulp now opens it ready for review).
 - A second Approve for the same run was refused, and GitHub still had one of each.
 - A second run, after the evidence was added, attached it to its pull request at the first try.
 

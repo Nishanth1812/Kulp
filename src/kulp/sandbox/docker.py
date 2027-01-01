@@ -24,21 +24,43 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from kulp.models import InstallResult, RunResult, Workspace
 
-IMAGE = "ghcr.io/astral-sh/uv:0.8.2-python3.12-bookworm"  # the full image has git and a compiler
+# The full image has git and a compiler. Pinned by digest, as a tag can be moved. Bookworm, as the newer
+# compiler in later Debian refuses C extensions that old commits have.
+IMAGE = (
+    "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm"
+    "@sha256:85d4cb1afa769a7338e095b927bee941cf5ec92266c7424b3f6c0f2748567248"
+)
 LIMITS = [
     "--memory", "4g", "--cpus", "2", "--pids-limit", "1024",
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 ]  # fmt: skip
 INSTALL_TIMEOUT_S = 900
+MAX_TEST_S = 1800  # the longest any one run may take, whoever asks
 GRACE_S = 30  # how much longer a container gives itself than we give it
 MAX_PYPROJECT_BYTES = 1_000_000
 TEST_GROUPS = ("test", "tests", "testing", "dev")
-# A line of a package list that names the checkout itself, and one that pins an exact version.
-OWN_PROJECT = re.compile(r"(-e )?([\w.-]+(\[[^\]]*\])? @ )?(file://)?\.?/src(\[[^\]]*\])?")
-PINNED = re.compile(r"[A-Za-z0-9][\w.-]*(\[[\w.,-]+\])?==[\w.+!-]+(\s*;[^\\]*)?")
+# What to ask for when everything a project lists cannot be installed together, usually over a "dev" tool.
+TEST_EXTRAS = ("test", "tests", "testing")
+# Runs the given command once for each file that lists packages the tests may need. A "name.in" says
+# what is wanted and "name.txt" is pinned from it, so only the first of the two is used.
+REQUIREMENT_FILES = """each_requirements_file() {
+  for f in /src/requirements.txt /src/requirements*test*.txt /src/requirements-dev.txt; do
+    if [ -f "$f" ]; then "$@" "$f"; fi
+  done
+  for name in tests test testing requirements-tests requirements-test; do
+    for f in "/src/requirements/$name.in" "/src/requirements/$name.txt"; do
+      if [ -f "$f" ]; then "$@" "$f"; break; fi
+    done
+  done
+}"""
+# A line of a package list that names the checkout itself (the list is made from inside it, so also
+# "."), and one that pins an exact version.
+OWN_PROJECT = re.compile(r"(-e )?(([\w.-]+(\[[^\]]*\])? @ )?(file://)?\.?/src|\.)(\[[^\]]*\])?")
+PINNED = re.compile(r"[A-Za-z0-9][\w.-]*(\[[\w.,-]+\])?==[\w.+!-]+(\s*;(?:(?!--)[^\\])*)?")  # no options
 PIP = "uv pip install --python /env/bin/python"
-# When each CPython came out, newest first. No 3.14: this uv can only fetch a beta of it.
+# When each CPython came out, newest first. No 3.15: this uv can only fetch a pre-release of it.
 PYTHONS = {
+    "3.14": date(2025, 10, 7),
     "3.13": date(2024, 10, 7),
     "3.12": date(2023, 10, 2),
     "3.11": date(2022, 10, 24),
@@ -56,6 +78,9 @@ GIT_SETTINGS = [
     "-c", "core.autocrlf=false",
     "-c", "core.longpaths=true",
     "-c", "core.logAllRefUpdates=false",
+    "-c", "filter.lfs.process=",
+    "-c", "filter.lfs.smudge=",
+    "-c", "filter.lfs.required=false",
 ]  # fmt: skip
 
 LIMIT_PLUGIN = Path(__file__).with_name("limit_plugin.py").read_text(encoding="utf-8")
@@ -104,6 +129,21 @@ def _checked_id(workspace_id: str) -> str:
     return workspace_id
 
 
+def _mirror(run: Callable, repo_url: str, mirror: Path) -> None:
+    """Clone beside where the mirror belongs and move it there whole, so nobody ever sees part of one."""
+    part = mirror.with_name(f"{mirror.name}.{uuid.uuid4().hex[:8]}")
+    try:
+        _git(run, "clone", "--mirror", "--", repo_url, str(part))
+        try:
+            part.rename(mirror)
+        except OSError:
+            if not mirror.exists():  # anything but another process having got there first
+                raise
+    finally:
+        if part.exists():
+            shutil.rmtree(part, onexc=_force)
+
+
 def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subprocess.run) -> Workspace:
     """Put one commit of a repository in its own folder.
 
@@ -116,9 +156,9 @@ def checkout(repo_url: str, commit: str, workdir: Path, run: Callable = subproce
     if not source.is_dir():
         source = workdir / "mirrors" / hashlib.sha256(repo_url.encode()).hexdigest()[:16]
         if not source.exists():
-            _git(run, "clone", "--mirror", "--", repo_url, str(source))
+            _mirror(run, repo_url, source)
         elif not re.fullmatch(r"[0-9a-f]{40}", commit) or _call(
-            run, ["git", "-C", str(source), "cat-file", "-e", commit]
+            run, ["git", *GIT_SETTINGS, "-C", str(source), "cat-file", "-e", commit]
         )[0]:  # a name such as HEAD may have moved, and a missing commit may be new
             _git(run, "-C", str(source), "remote", "update", "--prune")
     workspace_id = uuid.uuid4().hex[:12]
@@ -140,7 +180,9 @@ def pick_python(requires_python: str | None, commit_date: str) -> str:
     except InvalidSpecifier:
         allowed = SpecifierSet()
     # Both ends of a series, so that ">=3.8.1" and "<=3.12" each allow their own.
-    fits = [v for v in PYTHONS if v in allowed or f"{v}.99" in allowed] or [list(PYTHONS)[-1]]
+    fits = [v for v in PYTHONS if v in allowed or f"{v}.99" in allowed]
+    if not fits:
+        raise ValueError(f"No supported Python matches requires-python {requires_python!r}")
     day = date.fromisoformat(commit_date[:10])
     return next((v for v in fits if PYTHONS[v] + SETTLED <= day), fits[-1])
 
@@ -163,43 +205,59 @@ def _pyproject(path: Path) -> dict:
     return {}
 
 
-def _group_flags(project: dict) -> str:
+def _group_flags(project: dict, names: tuple[str, ...] = TEST_GROUPS) -> str:
     # Extras are covered by the brackets after /src; dependency groups have to be asked for by name.
     declared = project.get("dependency-groups")
     declared = declared if isinstance(declared, dict) else {}
-    return "".join(f" --group /src/pyproject.toml:{name}" for name in TEST_GROUPS if name in declared)
+    return "".join(f" --group /src/pyproject.toml:{name}" for name in names if name in declared)
 
 
 def _install_script(path: Path) -> str:
-    return f"""set -e
-uv venv /env --python 3.12
-{PIP} -e '/src[{",".join(TEST_GROUPS)}]' pytest{_group_flags(_pyproject(path))}
-for f in /src/requirements*test*.txt /src/requirements-dev.txt; do
-  if [ -f "$f" ]; then {PIP} -r "$f"; fi
-done
-"""
-
-
-def _list_script(python: str, cap_date: str, groups: str) -> str:
-    """Print the marker given as $1, then every package the project and its tests need."""
+    project = _pyproject(path)
+    table = project.get("project")
+    requires = table.get("requires-python") if isinstance(table, dict) else None
+    python = pick_python(requires if isinstance(requires, str) else None, date.today().isoformat())
     return f"""set -e
 uv venv /env --python {python}
-cd /tmp
-printf '%s\\n' '/src[{",".join(TEST_GROUPS)}]' pytest > wanted.in
-for f in /src/requirements*test*.txt /src/requirements-dev.txt; do
-  if [ -f "$f" ]; then echo "-r $f" >> wanted.in; fi
-done
-uv pip compile --python /env/bin/python --exclude-newer {cap_date}{groups} -o pins.txt wanted.in >&2
-echo "$1"
-cat pins.txt
+{PIP} -e '/src[{",".join(TEST_GROUPS)}]' pytest{_group_flags(project)} ||
+  {PIP} -e '/src[{",".join(TEST_EXTRAS)}]' pytest{_group_flags(project, TEST_EXTRAS)}
+{REQUIREMENT_FILES}
+install_file() {{ {PIP} -r "$1" || echo "could not install $1"; }}
+each_requirements_file install_file
 """
 
 
-def _checked_pins(listing: str) -> str | None:
+def _list_script(python: str, cap_date: str, groups: str, everything: bool = True) -> str:
+    """Print the marker given as $1, then every package the project and its tests need.
+
+    Without `everything`, only what the project itself and its test extras ask for. It runs from
+    inside the project, where a "-e ." in its files points, and reads none of its `uv` settings.
+    """
+    extras = TEST_GROUPS if everything else TEST_EXTRAS
+    files = f"""{REQUIREMENT_FILES}
+add() {{ echo "-r $1" >> /tmp/wanted.in; }}
+each_requirements_file add
+""" if everything else ""
+    return f"""set -e
+uv venv /env --python {python}
+cd /src
+printf '%s\\n' '/src[{",".join(extras)}]' pytest > /tmp/wanted.in
+{files}uv pip compile --no-config --python /env/bin/python --exclude-newer {cap_date}{groups} -o /tmp/pins.txt /tmp/wanted.in >&2
+echo "$1"
+cat /tmp/pins.txt
+"""
+
+
+def _name(text: str) -> str:
+    """A package name as the index compares them."""
+    return re.sub(r"[-_.]+", "-", text).lower()
+
+
+def _checked_pins(listing: str, own_name: str = "") -> str | None:
     """The list without the project itself, or None if it asks for anything but exact versions.
 
-    The project's own code ran while the list was made, so it could have written anything here,
-    and the environment built from it is shared with later commits.
+    The project's own code ran while the list was made, so it could have written anything here. The
+    environment is named after every line of the list, so what one commit adds no other commit gets.
     """
     kept = []
     for line in listing.splitlines():
@@ -208,6 +266,8 @@ def _checked_pins(listing: str) -> str | None:
             continue
         if not PINNED.fullmatch(line):
             return None
+        if own_name and _name(re.match(r"[\w.-]+", line)[0]) == _name(own_name):
+            continue
         kept.append(line)
     return "".join(f"{line}\n" for line in kept) or None
 
@@ -272,19 +332,25 @@ def _install_as_of(run: Callable, path: Path, image: str, cap_date: str) -> Inst
     project = _pyproject(path)
     table = project.get("project")
     requires = table.get("requires-python") if isinstance(table, dict) else None
-    python = pick_python(requires if isinstance(requires, str) else None, cap_date)
+    own_name = str(table.get("name", "")) if isinstance(table, dict) else ""
+    try:
+        python = pick_python(requires if isinstance(requires, str) else None, cap_date)
+    except ValueError as error:
+        return InstallResult(ok=False, log_tail=str(error))
     cap = f"--exclude-newer {cap_date}"
     source = (path, "/src")
 
     marker = f"pins-{uuid.uuid4().hex}"
-    script = _list_script(python, cap_date, _group_flags(project))
-    ok, out = _container(run, IMAGE, script, source, None, marker)
-    if not ok:
-        return InstallResult(ok=False, log_tail=out)
-    _, found, listing = out.rpartition(f"{marker}\n")
-    pins = _checked_pins(listing) if found else None
-    if pins is None:
-        return InstallResult(ok=False, log_tail=f"Could not use the package list: {listing[-2000:]}")
+    for everything in (True, False):  # the second only if the first gives no list we can use
+        groups = _group_flags(project, TEST_GROUPS if everything else TEST_EXTRAS)
+        script = _list_script(python, cap_date, groups, everything)
+        ok, out = _container(run, IMAGE, script, source, None, marker)
+        _, found, listing = out.rpartition(f"{marker}\n")
+        pins = _checked_pins(listing, own_name) if ok and found else None
+        if pins is not None:
+            break
+    else:
+        return InstallResult(ok=False, log_tail=out if not ok else f"Could not use the package list: {listing[-2000:]}")
 
     # Built from the list alone, without the project, so no commit can leave anything in it.
     environment = f"kulp-env:{env_key(python, pins)[:16]}"
@@ -316,7 +382,11 @@ def install(
     image = f"kulp-ws:{workspace_id}"
     if cap_date is not None:
         return _install_as_of(run, path, image, cap_date)
-    ok, out = _container(run, IMAGE, _install_script(path), (path, "/src"), image)
+    try:
+        script = _install_script(path)
+    except ValueError as error:
+        return InstallResult(ok=False, log_tail=str(error))
+    ok, out = _container(run, IMAGE, script, (path, "/src"), image)
     return InstallResult(ok=ok, cache_key=image if ok else None, log_tail="" if ok else out)
 
 
@@ -347,10 +417,11 @@ def run_test(
     run: Callable = subprocess.run,
 ) -> RunResult:
     """Run pytest on `path` with no network. With `code`, write that test file first."""
+    timeout_s = min(timeout_s, MAX_TEST_S)
     parts = PurePosixPath(path).parts
     if not parts and path != ".":
         raise ValueError(f"Bad test path: {path!r}")
-    if path.startswith(("/", "-")) or ".." in parts:
+    if path.startswith(("/", "-")) or ".." in parts or re.match(r"[A-Za-z]:", path):
         raise ValueError(f"Bad test path: {path!r}")
     if code is not None and not re.fullmatch(r"test_kulp_\w+\.py", PurePosixPath(path).name):
         raise ValueError(f"Bad test path, the file must be test_kulp_*.py: {path!r}")
@@ -371,7 +442,8 @@ def run_test(
     log, found, report = out.rpartition(f"\n{marker}\n")
     if not found:  # the container never got as far as the report
         return RunResult(outcome="error", log_tail=(out + err)[-4000:])
-    return parse_junit(report).model_copy(update={"log_tail": log})
+    # `tail -c` may have cut the first character in half.
+    return parse_junit(report).model_copy(update={"log_tail": log.lstrip("\ufffd")})
 
 
 def _exception_type(message: str, trace: str) -> str | None:
@@ -402,11 +474,12 @@ def parse_junit(xml: str) -> RunResult:
             if problem is not None:
                 errors.append(problem)
         if problem is not None:
-            failed_ids.append(f"{case.get('classname')}::{case.get('name')}")
+            failed_ids.append(f"{case.get('classname') or ''}::{case.get('name')}")
         elif case.find("skipped") is None:
             passed += 1
     if not failures and not errors:
-        return RunResult(outcome="passed" if passed else "error", message="" if passed else "No test ran", passed=passed)
+        nothing = "Every test was skipped" if cases else "No test ran"
+        return RunResult(outcome="passed" if passed else "error", message="" if passed else nothing, passed=passed)
     first = (failures or errors)[0]
     message = first.get("message", "")
     return RunResult(

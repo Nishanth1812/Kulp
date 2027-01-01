@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 
 def _search(state: RunState, evaluate: Callable, skips: list[str]) -> tuple[str, str, str]:
-    """(a good commit, the culprit, "") or ("", a suspect if there is one, why not)."""
+    """(a good commit, the culprit, "") or (a good commit if one was found, a suspect if there is one, why not)."""
     log.info("Checking the test on HEAD, with the packages of its date")
     # HEAD again, built as of its own date: this is also what catches a flaky test.
     if (verdict := evaluate(state.head_sha)) != "bad":
@@ -27,16 +27,21 @@ def _search(state: RunState, evaluate: Callable, skips: list[str]) -> tuple[str,
     log.info("Binary search between that release and HEAD")
     found = bisect(state.repo_dir, good, state.head_sha, evaluate)
     if found.culprit is None:
-        return "", "", found.reason
+        return good, "", found.reason
     log.info("Confirming commit %s", found.culprit[:12])
     ok, why, suspect = confirm(state.repo_dir, state.head_sha, found.culprit, evaluate)
-    return (good, found.culprit, "") if ok else ("", found.culprit if suspect else "", why)
+    return good, found.culprit if ok or suspect else "", why
 
 
 def _recorded(evaluate: Callable, tested: dict[str, str]) -> Callable:
-    """`evaluate`, with every answer kept, so that a maintainer can check the search."""
+    """`evaluate`, with every answer kept, so that a maintainer can check the search.
+
+    A commit that already answered "good" or "bad" is not installed and run a second time.
+    """
 
     def recorded(sha: str, cap_date: str | None = None) -> str:
+        if not cap_date and tested.get(sha) in ("good", "bad"):  # a "skip" may pass next time
+            return tested[sha]
         verdict = evaluate(sha, cap_date)
         if not cap_date:  # with one, it is HEAD with the suspect undone, which exists only in this checkout
             tested[sha] = verdict
@@ -68,7 +73,7 @@ def _describe(repo_dir: str, sha: str) -> Culprit:
 
 
 def find_culprit(state: RunState, deps: Deps) -> dict:
-    first_reason, unconfirmed = "", {}
+    first_reason, first_good, unconfirmed = "", "", {}
     # shortcut: no cross-check between candidates, add one if Phase 5 shows wrong culprits from bad tests
     pairs = zip(state.candidates, state.candidate_runs, strict=True)
     for number, (test, head_run) in enumerate(pairs, start=1):
@@ -79,6 +84,7 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
         suspect = None
         try:
             good, sha, reason = _search(state, _recorded(make_evaluator(deps, candidate, skips), tested), skips)
+            first_good = first_good or good
             if sha and not reason and state.doubted:  # the answer would contradict the reporter
                 reason = f"the test also fails on version {state.report.worked_in}, which the reporter says works"
             if sha and not reason:
@@ -103,4 +109,4 @@ def find_culprit(state: RunState, deps: Deps) -> dict:
                 "suspect": suspect, "reason": reason, "test": test, "head_run": head_run,
                 "tested": _history(state, tested),
             }  # fmt: skip
-    return {"status": "not_sure", "reason": first_reason, **unconfirmed}
+    return {"status": "not_sure", "reason": first_reason, "good_sha": first_good, **unconfirmed}

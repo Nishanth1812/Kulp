@@ -19,11 +19,11 @@ from pathlib import Path
 from kulp.services import github
 
 LIST = Path(__file__).with_name("issues.txt")
-QUERY = """query($owner: String!, $repo: String!, $number: Int!) {
+QUERY = """query($owner: String!, $repo: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
     issueOrPullRequest(number: $number) {
       __typename
-      ... on Issue { title body comments(first: 100) { totalCount nodes { body updatedAt } } }
+      ... on Issue { title body comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { body updatedAt } } }
     }
   }
 }"""
@@ -35,19 +35,29 @@ def read_urls(path: Path) -> list[str]:
 
 
 def graphql_view(owner: str, repo: str, number: int, token: str) -> dict | None:
-    """What GitHub's other API says is there. None means nothing is."""
-    body = {"query": QUERY, "variables": {"owner": owner, "repo": repo, "number": number}}
-    request = urllib.request.Request(
-        f"{github.API}/graphql",
-        data=json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "kulp"},
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        reply = json.load(response)
-    errors = [e for e in reply.get("errors", []) if e.get("type") != "NOT_FOUND"]
-    if errors:
-        raise RuntimeError(f"GraphQL: {errors[0]['message']}")
-    return ((reply.get("data") or {}).get("repository") or {}).get("issueOrPullRequest")
+    """What GitHub's other API says is there, comments and all. None means nothing is."""
+    node, comments, after = None, [], None
+    for _ in range(50):  # as many pages as the reader takes
+        variables = {"owner": owner, "repo": repo, "number": number, "after": after}
+        request = urllib.request.Request(
+            f"{github.API}/graphql",
+            data=json.dumps({"query": QUERY, "variables": variables}).encode(),
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "kulp"},
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            reply = json.load(response)
+        errors = [e for e in reply.get("errors", []) if e.get("type") != "NOT_FOUND"]
+        if errors:
+            raise RuntimeError(f"GraphQL: {errors[0]['message']}")
+        node = ((reply.get("data") or {}).get("repository") or {}).get("issueOrPullRequest")
+        if not node or "comments" not in node:
+            return node
+        comments += node["comments"]["nodes"]
+        page = node["comments"]["pageInfo"]
+        if not page["hasNextPage"]:
+            break
+        after = page["endCursor"]
+    return {**node, "comments": {"nodes": comments}}
 
 
 def problems(node: dict | None, read: Callable) -> list[str]:
@@ -93,7 +103,7 @@ def main() -> int:
         print("GITHUB_TOKEN is not set")
         return 2
     get = cache(github._get_json)  # the second read, with as_of, reuses the same answers
-    kinds, comments, failures, cut_off = Counter(), 0, [], 0
+    kinds, comments, failures, long = Counter(), 0, [], 0
     urls = read_urls(LIST)
     for url in urls:
         try:
@@ -105,10 +115,10 @@ def main() -> int:
         kinds[node["__typename"] if node else "nothing there"] += 1
         if node and "comments" in node:
             comments += len(node["comments"]["nodes"])
-            cut_off += node["comments"]["totalCount"] > 100
+            long += len(node["comments"]["nodes"]) > 100
         failures += [f"{url}: {problem}" for problem in found]
     print(f"{len(urls)} addresses: {dict(kinds)}")
-    print(f"{comments} comments compared, {cut_off} issues have more than the 100 comments that are read")
+    print(f"{comments} comments compared, {long} issues have more than one page of them")
     print("\n".join(failures) or "no differences")
     return 1 if failures else 0
 

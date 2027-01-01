@@ -27,8 +27,11 @@ def classify(runs: list[RunResult], exception_type: str | None) -> Verdict:
     """Good: every run passed. Bad: every run failed the way it does on HEAD. Anything else: skip."""
     if runs and all(run.outcome == "passed" for run in runs):
         return "good"
-    # shortcut: type only, compare normalised messages if Phase 2 evals show false "bad"
-    if runs and all(run.outcome == "failed" and run.exception_type == exception_type for run in runs):
+    if not runs or not all(run.outcome == "failed" for run in runs):
+        return "skip"
+    if exception_type is None or any(run.exception_type is None for run in runs):
+        return "skip"
+    if all(run.exception_type == exception_type for run in runs):
         return "bad"
     return "skip"
 
@@ -49,15 +52,18 @@ def _why_skipped(runs: list[RunResult]) -> str:
     return f"the test did not fail the same way ({how})"
 
 
-def make_evaluator(deps: Deps, state: RunState, skips: list[str] | None = None) -> Callable[..., Verdict]:
+def make_evaluator(
+    deps: Deps, state: RunState, skips: list[str] | None = None, dated: bool = True
+) -> Callable[..., Verdict]:
     """`evaluate(sha)` for the state's test; `cap_date` replaces the commit's own date.
 
-    Every "skip" adds the reason for it to `skips`.
+    Every "skip" adds the reason for it to `skips`. Without `dated`, packages are those of today.
     """
     skips = [] if skips is None else skips
 
     def judge(workspace_id: str, sha: str, cap_date: str | None) -> Verdict:
-        installed = deps.sandbox.install(workspace_id, cap_date or commit_date(state.repo_dir, sha))
+        day = (cap_date or commit_date(state.repo_dir, sha)) if dated else None
+        installed = deps.sandbox.install(workspace_id, day)
         if not installed.ok:
             skips.append(f"{NOT_INSTALLED}: {installed.log_tail[-300:]}")
             return "skip"

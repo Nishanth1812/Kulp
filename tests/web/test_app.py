@@ -79,8 +79,16 @@ def client(store, resumed):
     return client_for(store, resumed)
 
 
+def try_password(client, password, query=None, **options):
+    """As a browser does it: read the form, then send it back with its token."""
+    options.setdefault("base_url", "https://localhost")
+    found = re.search(rb'name="csrf" value="([^"]+)"', client.get("/login", base_url=options["base_url"]).data)
+    data = {"password": password, "csrf": found.group(1).decode() if found else ""}
+    return client.post("/login", query_string=query, data=data, **options)
+
+
 def sign_in(client):
-    client.post("/login", data={"password": PASSWORD}, base_url="https://localhost")
+    try_password(client, PASSWORD)
     return client
 
 
@@ -109,13 +117,38 @@ def test_logged_out_is_redirected_and_sees_nothing(client, store, resumed):
 
 
 def test_signing_in_goes_back_to_the_run(client):
-    response = client.post("/login?next=/runs/r", data={"password": PASSWORD})
+    response = try_password(client, PASSWORD, query={"next": "/runs/r"})
     assert response.status_code == 302 and response.location == "/runs/r"
+
+
+@pytest.mark.parametrize("csrf", ["", "wrong"])
+def test_another_site_cannot_fill_the_sign_in_counter(client, store, csrf):
+    # With no cookie there is no token to match, and an empty one must not match either.
+    assert client.post("/login", data={"password": "wrong", "csrf": csrf}).status_code == 400
+    assert store.sign_ins == {}
+
+
+def test_signing_out(logged_in):
+    assert logged_in.post("/logout", data={"csrf": "wrong"}, base_url="https://localhost").status_code == 400
+    token = re.search(rb'name="csrf" value="([^"]+)"', get(logged_in, "/login").data).group(1).decode()
+    logged_in.post("/logout", data={"csrf": token}, base_url="https://localhost")
+    assert get(logged_in).status_code == 302
+
+
+def test_a_new_password_ends_the_old_sessions(logged_in, store, resumed):
+    cookie = logged_in.get_cookie("session", domain="localhost").value
+    changed = create_app(store, resumed.append, "another long password here", SECRET, rendered).test_client()
+    changed.set_cookie("session", cookie, domain="localhost")
+    assert get(changed).status_code == 302
+
+
+def test_signed_in_lists_the_runs_waiting(logged_in):
+    assert b'href="/runs/r"' in get(logged_in, "/login").data
 
 
 @pytest.mark.parametrize("after", ["https://evil.example", "//evil.example", "/runs/r/../../x", "/login"])
 def test_signing_in_never_goes_somewhere_else(client, after):
-    response = client.post("/login", query_string={"next": after}, data={"password": PASSWORD})
+    response = try_password(client, PASSWORD, query={"next": after})
     assert response.location == "/login"
 
 
@@ -135,13 +168,13 @@ def test_signed_in_with_nowhere_to_go_says_what_to_do(logged_in):
 
 @pytest.mark.parametrize("password", ["wrong", "", "correct horse battery ", "pässwörd"])
 def test_wrong_password_is_refused(client, password):
-    response = client.post("/login", data={"password": password})
+    response = try_password(client, password)
     assert response.status_code == 401 and b"not the password" in response.data
     assert get(client).status_code == 302
 
 
 def test_the_session_cookie_is_locked_down(client):
-    response = client.post("/login", data={"password": PASSWORD}, base_url="https://localhost")
+    response = try_password(client, PASSWORD)
     cookie = response.headers["Set-Cookie"]
     assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie
 
@@ -153,7 +186,7 @@ def test_a_weak_password_or_key_will_not_start(password, secret):
 
 
 def guess(client, password, address="203.0.113.1", **options):
-    return client.post("/login", data={"password": password}, environ_base={"REMOTE_ADDR": address}, **options)
+    return try_password(client, password, environ_base={"REMOTE_ADDR": address}, **options)
 
 
 def test_too_many_guesses_are_refused_even_the_right_one(client):
@@ -168,6 +201,7 @@ def test_signing_in_clears_the_count(client, store):
         for _ in range(9):
             guess(client, "wrong")
         assert guess(client, PASSWORD).status_code == 302
+        client.delete_cookie("session", domain="localhost")  # signed out, to guess again
     assert store.sign_ins == {}
 
 
@@ -177,7 +211,8 @@ def approve_with(store, failure, action="approve"):
 
     app = create_app(store, resume, PASSWORD, SECRET, rendered)
     client = sign_in(app.test_client())
-    return decide(client, action)
+    extra = {"confirm_reject": "yes"} if action == "reject" else {}
+    return decide(client, action, **extra)
 
 
 def test_an_approval_that_cannot_be_passed_on_is_asked_again(store):
@@ -213,7 +248,7 @@ def test_the_hosted_page_passes_an_approval_to_the_workflow(monkeypatch, store):
     monkeypatch.setattr(web, "dispatch_resume", lambda *args: sent.append(args))
     client = from_env(HOSTED).test_client()
     proxied = {"X-Forwarded-For": "198.51.100.7", "X-Forwarded-Proto": "https"}
-    client.post("/login", data={"password": "wrong"}, headers=proxied)
+    try_password(client, "wrong", headers=proxied, base_url="http://localhost")
     assert store.sign_ins == {"198.51.100.7": 1}  # the visitor, not the host's own proxy
     assert decide(sign_in(client)).status_code == 303 and sent == [("o/demo", "tok", "r")]
     assert client.application.config["SESSION_COOKIE_SECURE"] is True
@@ -328,8 +363,8 @@ def test_code_in_the_explanation_is_shown_as_code(resumed):
 
 
 def test_a_run_saved_before_evidence_was_recorded_still_shows(logged_in, store):
-    for name in ("tested", "model"):
-        del store.rows["r"]["payload"][name]
+    for name in ("tested", "model", "evidence"):
+        store.rows["r"]["payload"].pop(name, None)
     response = get(logged_in)
     assert response.status_code == 200 and b"commits tested" not in response.data.lower()
 
@@ -429,7 +464,8 @@ def test_second_approve_is_409_and_does_not_resume(logged_in, store, resumed):
     token = re.search(rb'name="csrf" value="([^"]+)"', get(logged_in).data).group(1).decode()
     decide(logged_in, csrf=token, comment="first")
     for action in ("approve", "reject", "edit"):
-        response = decide(logged_in, action, "second", csrf=token)
+        extra = {"confirm_reject": "yes"} if action == "reject" else {}
+        response = decide(logged_in, action, "second", csrf=token, **extra)
         assert response.status_code == 409 and b"already been decided" in response.data
     assert resumed == ["r"] and store.get("r")["payload"]["comment"] == "first"
 
@@ -474,7 +510,7 @@ def test_a_decided_run_has_no_preview(logged_in, store):
 
 
 def test_reject_is_recorded_and_the_run_is_finished(logged_in, store, resumed):
-    assert decide(logged_in, "reject", "", open_pr="on").status_code == 303
+    assert decide(logged_in, "reject", "", confirm_reject="yes", open_pr="on").status_code == 303
     row = store.get("r")
     assert row["status"] == "rejected" and row["decision"]["open_pr"] is False and resumed == ["r"]
     assert b"Rejected" in get(logged_in).data
@@ -494,6 +530,7 @@ def test_a_run_that_never_failed_shows_no_failure(logged_in):
 
 
 def test_a_posted_run_links_to_the_comment(logged_in, store):
+    store.decide("r", Decision(action="approve", comment="ok"))
     store.mark("r", "posted", "https://github.com/o/r/issues/7#issuecomment-1")
     assert b'href="https://github.com/o/r/issues/7#issuecomment-1"' in get(logged_in).data
 

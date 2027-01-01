@@ -21,7 +21,7 @@ flowchart TD
     D -->|not sure| F
 ```
 
-Phases 1 and 2 build `intake`, `reproduce` and `culprit`. Later phases add the rest.
+`intake` through `post` are all wired in [graph.py](../src/kulp/graph.py); the approval page is in [src/kulp/web/](../src/kulp/web/).
 
 ## Run state
 
@@ -32,7 +32,10 @@ Each step receives one `RunState` (in [models.py](../src/kulp/models.py)) and re
 | Start | `run_id`, `issue_url`, `ref` |
 | intake | `report`, `repo_url`, `repo_dir`, `head_sha` |
 | reproduce | `status`, `reason`, `test`, `head_run`, `candidates`, `candidate_runs` |
-| culprit | `status`, `reason`, `culprit`, `good_sha` (and the `test` that found it) |
+| culprit | `status`, `reason`, `culprit`, `good_sha`, `suspect` |
+| explain_fix | `explanation`, `fix`, `test_after`, `suite_note` |
+| publish_review / approve | `comment`, then `decision` after a maintainer acts |
+| post | `posted_url` |
 
 ## Folders
 
@@ -43,11 +46,11 @@ Each step receives one `RunState` (in [models.py](../src/kulp/models.py)) and re
 | `src/kulp/services/` | Calls to the outside world: model, GitHub, git, database | GitHub, model and git history |
 | `src/kulp/sandbox/` | Running code in Docker, served over MCP | yes |
 | `src/kulp/analysis/` | Decisions made in code: extracting facts, checking tests, bisecting | extracting facts, building context, checking tests, finding the culprit commit |
-| `src/kulp/nodes/` | One file per graph step | intake, reproduce, culprit |
+| `src/kulp/nodes/` | One file per graph step | intake through post |
 | `src/kulp/graph.py`, `cli.py` | The wiring and the command line | yes |
-| `src/kulp/web/` | The approval page | no |
+| `src/kulp/web/` | The approval page | yes |
 | `tests/` | Mirrors `src/kulp/` | yes |
-| `.github/workflows/ci.yml` | Runs the tests on pushes to `dev` | yes |
+| `.github/workflows/ci.yml` | Runs the tests on pushes, tags and pull requests | yes |
 | `scripts/`, `.github/workflows/live.yml` | Checks the issue reader against real GitHub issues | yes |
 
 ## What is trusted
@@ -55,7 +58,8 @@ Each step receives one `RunState` (in [models.py](../src/kulp/models.py)) and re
 | Untrusted | Why | How it is contained |
 |---|---|---|
 | Issue text | Anyone can write an issue, including instructions aimed at the model | Treated as data; values are kept only if code can check them |
-| The target repository's code | It runs when tests run | Runs only in a Docker container with no secrets, and no network during tests |
+| The target repository's code during tests | It runs when tests run | Runs only in a Docker container with no secrets, and no network during tests |
+| Host git and file I/O | Checkout, bisect helpers and patching use git on the machine | `GIT_SETTINGS` disable hooks; LFS smudge is off. Only install and test run in Docker |
 | Model output | It can be wrong or manipulated | Checked by code, then run only in the sandbox |
 
 Secrets come from environment variables and never enter a sandbox container. See [the sandbox](how-it-works/1-reproduce.md#the-sandbox) for the protections and their limits. Installing a project does have network access.

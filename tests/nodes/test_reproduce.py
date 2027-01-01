@@ -41,6 +41,7 @@ def test_issue_snippet_reproduces_without_the_model(tmp_path):
     out = reproduce(state, deps)
     assert out["status"] == "reproduced" and deps.llm.calls == 0 and deps.sandbox.run_count == 1
     assert "def test_kulp_issue" in out["test"].code and out["head_run"] == MATCH
+    assert deps.sandbox.codes == [out["test"].code]  # what ran is what is reported
 
 
 def test_a_useless_snippet_leads_to_the_model(tmp_path):
@@ -126,6 +127,7 @@ def test_reproduce_stops_when_install_fails(tmp_path):
     state, deps = setup(tmp_path, [MATCH], installs=False)
     out = reproduce(state, deps)
     assert out["status"] == "failed" and "install" in out["reason"] and "no matching distribution" in out["reason"]
+    assert deps.sandbox.cap_dates[-1] is None  # the install of today was tried too
     assert deps.llm.calls == 0
 
 

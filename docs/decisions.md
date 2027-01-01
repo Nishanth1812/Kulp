@@ -11,7 +11,7 @@ Each entry: what was chosen, what else was possible, and why.
 | No `temperature` for Gemini | Setting it like the others | Newer Gemini models ignore it, and future ones may reject it |
 | Code lives under `src/kulp/` | A package at the project root | Tests then import the installed package, as a user would |
 | Dependencies split: base and `agent` | One list | The web page needs three libraries. Hosting it should not install the agent |
-| Settings read once into one typed object | Reading `os.environ` where needed | A missing or bad value fails at start-up with its name, not halfway through a paid run |
+| The agent's settings are read once into one typed object; the command line and web page read their own few (database, page password, links) | Reading `os.environ` everywhere | A missing or bad value fails at start-up with its name, not halfway through a paid run |
 | Secrets have `repr=False` | Plain fields | Printing the settings, or a traceback that includes them, does not leak keys |
 | Sandbox image is uv's full image with Python 3.12 included | The bare uv image | Python is not downloaded during each install, and git and a compiler are there |
 | The sandbox server gets no keys from the client | Passing the whole environment | The part that handles untrusted code has nothing worth stealing |

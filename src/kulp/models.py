@@ -31,6 +31,7 @@ class BugReport(BaseModel):
     exception_type: str | None = None
     worked_in: str | None = None  # a version the reporter says did not have the bug
     error_message: str | None = None
+    error_from_comment: bool = False  # the traceback is not the reporter's own
     snippets: list[str] = []  # Python code blocks found in the issue
 
 
@@ -130,4 +131,5 @@ class RunState(BaseModel):
     test_after: RunResult | None = None  # the test, with the fix in place
     suite_note: str = ""  # what the project's own tests said
     decision: Decision | None = None  # the maintainer's answer
+    post_key: str = ""  # secret until posted; marks the comment as this run's
     posted_url: str = ""

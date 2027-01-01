@@ -2,7 +2,7 @@
 
 **Goal:** run Kulp with no server of your own.
 
-**Built:** tasks 1 to 3 of 4: [the signal from the page](#approving-from-the-hosted-page), [the password limit](#guessing-the-password), [the two workflows](#the-two-workflows) and [the hosting setup](#hosting-the-page). The real check is still to come, so nothing is deployed yet and the workflows have never run.
+**Built and live:** [the signal from the page](#approving-from-the-hosted-page), [the password limit](#guessing-the-password), [the two workflows](#the-two-workflows) and [the hosting setup](#hosting-the-page). On the test repository, adding the label runs the job, and approving on the hosted page opens the pull request. A demo recording is still to come, and Reject has not been tried on the hosted page.
 
 ## The shape of it
 
@@ -30,12 +30,12 @@ The page will be public, so one address gets 10 tries in 15 minutes. After that 
 
 - **The count is in the database** (`kulp_sign_ins`), because a hosted page keeps nothing in memory between requests. Run `kulp db-setup` again to create the table.
 - **It is one statement**, so guesses sent all at once are each counted.
-- **It is per address**, so a stranger cannot lock the maintainer out. The address is the one the host's proxy reports; `from_env` trusts exactly one proxy, and [Vercel overwrites that header](https://vercel.com/docs/headers/request-headers) so a visitor cannot make one up.
+- **It is per address**, so a stranger elsewhere cannot lock the maintainer out. Someone behind the same public address (an office or a shared network) can. The address is the one the host's proxy reports; `from_env` trusts exactly one proxy, and [Vercel overwrites that header](https://vercel.com/docs/headers/request-headers) so a visitor cannot make one up.
 - **What it does not stop:** someone with very many addresses. Keep the password long and random.
 
 ## The two workflows
 
-They are kept in [deploy/workflows](../../deploy/workflows) and copied into the repository whose issues Kulp handles. Both check out Kulp at a fixed tag, `v0.4.0`, so a later change to Kulp does not silently run with your secrets.
+They are kept in [deploy/workflows](../../deploy/workflows) and copied into the repository whose issues Kulp handles. Both check out Kulp at a fixed commit (`91fd055e76e61f6fd1f19b1b182e97ddc4732640`, tagged `v0.4.1`), so a later change to Kulp does not silently run with your secrets.
 
 | | [kulp-run.yml](../../deploy/workflows/kulp-run.yml) | [kulp-resume.yml](../../deploy/workflows/kulp-resume.yml) |
 |---|---|---|

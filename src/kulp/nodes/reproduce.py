@@ -11,6 +11,7 @@ from kulp.analysis.gates import judge_failure, mechanical_verdict, static_check
 from kulp.analysis.good_point import reported_release
 from kulp.deps import Deps
 from kulp.models import BugReport, ReproTest, RunResult, RunState
+from kulp.services.gitrepo import commit_date
 from kulp.services.llm import LLMError, ask, parse_code
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,13 @@ class _Search:
             return False
 
 
+def _head_date(state: RunState) -> str | None:
+    try:
+        return commit_date(state.repo_dir, state.head_sha)
+    except RuntimeError:
+        return None
+
+
 def _test_path(repo: Path, number: int) -> str:
     folder = next((f"{name}/" for name in ("tests", "test") if (repo / name).is_dir()), "")
     return f"{folder}test_kulp_{number}.py"
@@ -110,7 +118,11 @@ def _prompt(report: BugReport, skeleton: str, context: str, problem: str, limit:
 def reproduce(state: RunState, deps: Deps) -> dict:
     log.info("Reproducing the bug: installing the project and writing a test")
     report = state.report
-    installed = deps.sandbox.install(Path(state.repo_dir).name)
+    workspace_id = Path(state.repo_dir).name
+    # With the packages of HEAD's date, as the search installs it; today's only if that cannot be done.
+    installed = deps.sandbox.install(workspace_id, _head_date(state))
+    if not installed.ok:
+        installed = deps.sandbox.install(workspace_id)
     if not installed.ok:
         return {"status": "failed", "reason": f"could not install the project: {installed.log_tail[-500:]}"}
     packages = top_packages(state.repo_dir)

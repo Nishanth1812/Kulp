@@ -135,3 +135,21 @@ def test_an_undo_never_moves_into_another_function(tmp_path, around):
 
     ok, _, _ = confirm(str(root), "HEAD", shas[1], evaluate)
     assert not ok
+
+
+@pytest.mark.parametrize(
+    "paths, named",
+    [
+        (["README.md"], False),
+        (["docs/conf.py", "CHANGES.rst", "LICENSE", "pkg/notes.md"], False),
+        (["README.md", "setup.cfg"], True),
+        (["requirements-dev.txt"], True),
+        (["pkg/changes.py"], True),
+    ],
+)
+def test_a_commit_that_changes_only_documents_is_never_the_suspect(tmp_path, paths, named):
+    """The test flips there because of something outside the code, such as the packages of that date."""
+    root, shas = make_repo(tmp_path / "repo", [{"state.txt": "ok\n"}, {path: "x\n" for path in paths}, {"n": "x\n"}])
+    ok, why, suspect = confirm(str(root), shas[2], shas[1], Evaluate(root, {shas[1]: "bad", shas[0]: "good"}))
+    assert ok is named and suspect is False
+    assert ("only documents" in why) is not named

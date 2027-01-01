@@ -38,8 +38,10 @@ def test_the_entry_point_holds_the_page_and_finds_the_code_itself(entry):
 
 def test_the_entry_point_says_what_is_missing(entry, monkeypatch):
     monkeypatch.delenv("KULP_SECRET_KEY")
-    with pytest.raises(ValueError, match="KULP_SECRET_KEY"):
-        entry()
+    app = entry()["app"]
+    client = app.test_client()
+    assert client.get("/health").get_json()["ok"] is False
+    assert "KULP_SECRET_KEY" in client.get("/").get_data(as_text=True)
 
 
 def test_the_host_installs_only_what_the_page_needs():
@@ -51,8 +53,9 @@ def test_the_host_installs_only_what_the_page_needs():
 def test_the_host_leaves_out_only_what_the_page_does_not_read():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     left_out = config["functions"]["app.py"]["excludeFiles"].strip("{}").split(",")
-    assert {"tests/**", "docs/**", "evals/**"} <= set(left_out)
-    assert not any(pattern.startswith(("src", "app", "**")) for pattern in left_out)
+    assert {"tests/**", "docs/**", "evals/**", "bench/**"} <= set(left_out)
+    assert not any(pattern.startswith(("app", "**")) or pattern == "src/**" for pattern in left_out)
+    assert "src/kulp/graph.py" in left_out
 
 
 def test_the_setup_guide_names_every_setting_the_deployment_reads():

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kulp</title>
-<meta name="description" content="Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, and proposes a fix that passes.">
+<meta name="description" content="Turns a GitHub issue about a Python project into a failing test, finds the commit that broke it, and proposes a fix if one passes.">
 <meta property="og:title" content="Kulp">
 <meta property="og:description" content="Find the commit that broke it.">
 <meta property="og:image" content="https://nishanth1812.github.io/Kulp/social-preview.png">
@@ -148,7 +148,7 @@ footer {
 
 <main class="wrap">
   <h1>Find the commit that broke it.</h1>
-  <p>Kulp turns a GitHub issue about a Python project into a failing test, finds the commit that broke it (or says it is not sure), and proposes a fix that passes the project's test suite. After you approve, it posts a comment and can open a pull request with the evidence attached.</p>
+  <p>Kulp turns a GitHub issue about a Python project into a failing test, finds the commit that broke it (or says it is not sure), and proposes a fix if one passes the project's tests. After you approve, it posts a comment and can open a pull request with the evidence attached.</p>
 
   <figure>
     <img src="review-page.png" alt="Kulp review page showing the commits tested, the culprit commit marked, why it broke, the proposed fix diff, and the verification checks">
@@ -156,7 +156,7 @@ footer {
   </figure>
 
   <h2>Run it</h2>
-  <p>Requires Python 3.12, <a href="https://docs.astral.sh/uv/">uv</a>, and Docker running. Copy <code>.env.example</code> to <code>.env</code> and set <code>KULP_PROVIDER</code> (<code>groq</code>, <code>openrouter</code>, or <code>gemini</code>), <code>KULP_MODEL</code>, and your API key.</p>
+  <p>Requires Python 3.12, <a href="https://docs.astral.sh/uv/">uv</a>, Git, and Docker running. Copy <code>.env.example</code> to <code>.env</code> and set <code>KULP_PROVIDER</code> (<code>groq</code>, <code>openrouter</code>, or <code>gemini</code>), <code>KULP_MODEL</code>, and your API key.</p>
   <pre tabindex="0"><code>uv sync --extra agent
 uv run --env-file .env kulp run https://github.com/OWNER/REPO/issues/123
 uv run --env-file .env kulp serve</code></pre>
@@ -173,7 +173,7 @@ uv run --env-file .env kulp serve</code></pre>
   </table>
 
   <h2>Boundaries</h2>
-  <p>Target project code runs only inside Docker. Checkouts and per-run images are removed when a run finishes, while installed package layers (<code>kulp-env</code>) are kept for reuse. Issue text and relevant source snippets are sent to your configured model provider.</p>
+  <p>The target project is installed and tested only inside Docker; git checks it out on your machine, with hooks off. Checkouts and per-run images are removed when a run finishes, while installed package layers (<code>kulp-env</code>) are kept for reuse. Issue text and relevant source snippets are sent to your configured model provider.</p>
 </main>
 
 <footer class="wrap">

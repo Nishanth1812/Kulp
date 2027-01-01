@@ -1,6 +1,10 @@
+import io
+import json
+import urllib.request
+
 import pytest
 
-from scripts.check_issues import problems, read_urls
+from scripts.check_issues import graphql_view, problems, read_urls
 
 
 def node(body="b", comments=(("old", "2020-01-01T00:00:00Z"), ("new", "2021-01-01T00:00:00Z"))):
@@ -57,3 +61,34 @@ def test_read_urls_skips_comments_and_blank_lines(tmp_path):
     listing = tmp_path / "issues.txt"
     listing.write_text("# heading\n\nhttps://github.com/a/b/issues/1\n", encoding="utf-8")
     assert read_urls(listing) == ["https://github.com/a/b/issues/1"]
+
+
+def replying(monkeypatch, *nodes):
+    """GraphQL answers with each node in turn. Gives the variables that were sent."""
+    sent, waiting = [], list(nodes)
+
+    def urlopen(request, timeout):
+        sent.append(json.loads(request.data)["variables"])
+        return io.BytesIO(json.dumps({"data": {"repository": {"issueOrPullRequest": waiting.pop(0)}}}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return sent
+
+
+def page(bodies, cursor=None):
+    info = {"hasNextPage": cursor is not None, "endCursor": cursor}
+    return {"__typename": "Issue", "title": "t", "body": "b",
+            "comments": {"pageInfo": info, "nodes": [{"body": one} for one in bodies]}}  # fmt: skip
+
+
+def test_graphql_view_reads_every_page_of_comments(monkeypatch):
+    sent = replying(monkeypatch, page(["a"], "next"), page(["b"]))
+    node = graphql_view("o", "r", 1, "token")
+    assert [one["body"] for one in node["comments"]["nodes"]] == ["a", "b"]
+    assert [variables["after"] for variables in sent] == [None, "next"]
+
+
+def test_graphql_view_passes_on_nothing_and_pull_requests(monkeypatch):
+    replying(monkeypatch, None, {"__typename": "PullRequest"})
+    assert graphql_view("o", "r", 1, "token") is None
+    assert graphql_view("o", "r", 2, "token") == {"__typename": "PullRequest"}

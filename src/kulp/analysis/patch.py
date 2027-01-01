@@ -11,14 +11,14 @@ UNREADABLE = (SyntaxError, ValueError, RecursionError)  # the source is a strang
 
 
 def editable(path: str) -> bool:
-    """Source a fix may change: Python that is neither a test nor part of CI."""
+    """Source a fix may change: Python that is neither a test nor part of building, documenting or CI."""
     parts = PurePosixPath(path).parts
     if not parts or path.startswith("/") or ".." in parts or not path.endswith(".py"):
         return False
-    if {"tests", "test", ".github"} & set(parts[:-1]):
+    if {"tests", "test", ".github"} & set(parts[:-1]) or parts[0] in ("ci", "docs"):
         return False
     name = parts[-1]
-    return not (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py")
+    return not (name.startswith("test_") or name.endswith("_test.py") or name in ("conftest.py", "setup.py", "noxfile.py"))
 
 
 def _definitions(source: str | None) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -123,6 +123,17 @@ def replace_definition(repo_dir: str, path: str, name: str, new_source: str) -> 
     if same:
         raise ValueError("the new code does the same as what is there")
     return _made(repo_dir, "HEAD", {path: result}, "model")
+
+
+def left_out(repo_dir: str, head: str, revert_sha: str, fix: Fix) -> list[str]:
+    """What undoing the culprit changes that `fix` does not carry, tests and prose aside."""
+    missed = []
+    for _, path in changed_paths(repo_dir, head, revert_sha):
+        parts = PurePosixPath(path).parts
+        aside = {"tests", "test", "docs", ".github"} & set(parts[:-1]) or parts[-1].startswith("test_")
+        if path not in fix.files and not aside and not path.endswith((".md", ".rst")):
+            missed.append(path)
+    return missed
 
 
 def revert_fix(repo_dir: str, head: str, revert_sha: str) -> Fix | None:

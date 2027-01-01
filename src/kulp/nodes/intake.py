@@ -22,6 +22,14 @@ def _grounded_version(answer: str, text: str) -> str | None:
     return answer if re.search(rf"(?<![\d.]){re.escape(answer)}(?!\.?\d)", text) else None
 
 
+def _grounded_line(answer: str, text: str, fallback: str = "") -> str:
+    """Keep a one-line model answer only when the issue itself says the same thing."""
+    answer = answer.strip()
+    if not answer or answer.upper() == "NONE":
+        return fallback
+    return answer if answer.lower() in text.lower() else fallback
+
+
 def intake(state: RunState, deps: Deps) -> dict:
     log.info("Reading the issue")
     owner, repo, number = parse_issue_url(state.issue_url)
@@ -32,12 +40,14 @@ def intake(state: RunState, deps: Deps) -> dict:
 
     # Code reads what it can; the reporter's own words come before other people's comments.
     exception_type, error_message = traceback_error(own)
+    from_comment = False
     if exception_type is None:
         exception_type, error_message = traceback_error(comments)
+        from_comment = exception_type is not None
     worked_in = worked_version(own) or worked_version(comments)
 
     names = ["SUMMARY", "EXPECTED", "ACTUAL"] + ([] if worked_in else ["WORKED_IN"])
-    wanted = "\n".join(f"{name}: <one line>" for name in names)
+    wanted = "\n".join(f"{name}: <one line, quoted from the issue>" for name in names)
     instructions = f"Reply with exactly these lines and nothing else:\n{wanted}"
     if not worked_in:
         instructions += "\nWORKED_IN is a version the issue says had no problem, or NONE."
@@ -51,16 +61,18 @@ def intake(state: RunState, deps: Deps) -> dict:
     if not worked_in:
         worked_in = _grounded_version(answers.get("WORKED_IN", ""), f"{own}\n{comments}")
 
+    issue_text = f"{own}\n{comments}"
     report = BugReport(
         repo=f"{owner}/{repo}",
         issue_number=number,
         title=title,
         body=body,
-        summary=answers.get("SUMMARY", title),
-        expected=answers.get("EXPECTED", ""),
-        actual=answers.get("ACTUAL", ""),
+        summary=_grounded_line(answers.get("SUMMARY", ""), issue_text, title),
+        expected=_grounded_line(answers.get("EXPECTED", ""), issue_text),
+        actual=_grounded_line(answers.get("ACTUAL", ""), issue_text),
         exception_type=exception_type,
         error_message=error_message,
+        error_from_comment=from_comment,
         worked_in=worked_in,
         snippets=code_blocks(body),
     )

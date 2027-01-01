@@ -6,7 +6,7 @@ import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
-from kulp.analysis.patch import changed_definitions, definition_source, replace_definition, revert_fix
+from kulp.analysis.patch import changed_definitions, definition_source, left_out, replace_definition, revert_fix
 from kulp.deps import Deps
 from kulp.models import Fix, RunResult, RunState
 from kulp.services.gitrepo import commit_date, commit_files, diff_between, revert_on
@@ -204,6 +204,9 @@ def _find_fix(state: RunState, deps: Deps, places: Places) -> tuple[Fix | None, 
     if undone and undone != state.head_sha and (fix := revert_fix(state.repo_dir, state.head_sha, undone)):
         run, last = _verify(state, deps, fix, before, cap_date)
         if run:
+            if missed := left_out(state.repo_dir, state.head_sha, undone, fix):
+                named = ", ".join(missed[:5]) + (f" and {len(missed) - 5} more" if len(missed) > 5 else "")
+                accepted += f"; it leaves these files of the commit as they are: {named}"
             return fix, run, accepted
         _log_rejection(last)
     if not last:

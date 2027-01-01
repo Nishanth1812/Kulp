@@ -12,7 +12,7 @@ def boom(*args, **kwargs):
     raise RuntimeError("boom")
 
 
-def test_three_tools_are_exposed():
+def test_the_four_tools_are_exposed():
     with Sandbox(server) as sb:
         assert sorted(sb.tool_names()) == ["checkout_commit", "install_project", "remove_workspace", "run_test"]
 

@@ -1,6 +1,7 @@
 """The review page. It reads and writes the run table only, so it can be deployed without the agent's packages."""
 
 import hmac
+import ipaddress
 import logging
 import math
 import os
@@ -41,13 +42,40 @@ def _same(given: str, expected: str) -> bool:
     return hmac.compare_digest(given.encode(), expected.encode())
 
 
+def _auth_token(secret_key: str, password: str) -> str:
+    return hmac.new(secret_key.encode(), password.encode(), "sha256").hexdigest()
+
+
+def _dispatch_uncertain(error: Exception) -> bool:
+    """True when GitHub may have accepted a resume signal but did not answer in time."""
+    text = str(error).lower()
+    return "timed out" in text or "timeout" in text
+
+
+def _address(given: str) -> str:
+    """One spelling for each address, so that an IPv6 one cannot be counted twice."""
+    try:
+        return ipaddress.ip_address(given).compressed
+    except ValueError:
+        return given
+
+
+def _file_name(header: str) -> str:
+    """The path a "diff --git" line is about. Twice the same unless renamed, so it may itself hold " b/"."""
+    names = header.removeprefix("diff --git ")
+    middle = len(names) // 2
+    if names[:2] == "a/" and names[middle + 1 : middle + 3] == "b/" and names[2:middle] == names[middle + 3 :]:
+        return names[middle + 3 :]
+    return names.rpartition(" b/")[2]
+
+
 def diff_files(text: str) -> list[dict]:
     """A git diff as files, each with its lines as (kind, old line number, new line number, text)."""
     files, old, new, header = [], 0, 0, False
-    for line in text.rstrip("\n").split("\n") if text else []:
+    for line in text.replace("\r\n", "\n").rstrip("\n").split("\n") if text else []:
         started = line.startswith("diff --git ")
         if started or not files:
-            files.append({"name": line.rpartition(" b/")[2] if started else "", "lines": []})
+            files.append({"name": _file_name(line) if started else "", "lines": []})
             header = started
             if started:
                 continue
@@ -74,6 +102,7 @@ def trail(tested: list[dict], culprit: str) -> list[dict]:
     `gap` is the room before it: it grows with the commits skipped, but slowly, so a long history still fits.
     `delay` (ms) shows them in the order they were tested.
     """
+    tested = [step for step in tested if {"sha", "back", "order", "verdict"} <= step.keys()]
     pace = min(160, 1500 // max(len(tested), 1))
     found = next((place for place, step in enumerate(tested) if step["sha"] == culprit), len(tested))
     steps = []
@@ -81,7 +110,8 @@ def trail(tested: list[dict], culprit: str) -> list[dict]:
         skipped = tested[place - 1]["back"] - step["back"] if place else 0
         gap = 1 + math.log2(max(skipped, 1)) if place else 0
         side = "culprit" if place == found else "before" if place < found else "after"
-        steps.append({**step, "side": side, "gap": round(gap, 2), "delay": step["order"] * pace})
+        verdict = step["verdict"] if step["verdict"] in ("good", "bad") else "skip"
+        steps.append({**step, "verdict": verdict, "side": side, "gap": round(gap, 2), "delay": step["order"] * pace})
     return steps
 
 
@@ -96,8 +126,8 @@ def create_app(
 
     `preview` turns (comment, repository) into the HTML GitHub would show. It goes on the page as it is.
     """
-    if len(password) < 12:
-        raise ValueError("KULP_WEB_PASSWORD must be at least 12 characters")
+    if len(password) < 20:
+        raise ValueError("KULP_WEB_PASSWORD must be at least 20 characters")
     if len(secret_key) < 32:  # whoever can guess it can sign themselves in
         raise ValueError("KULP_SECRET_KEY must be at least 32 characters")
     app = Flask(__name__)
@@ -116,12 +146,17 @@ def create_app(
     @app.after_request
     def harden(response):
         response.headers.update(HEADERS)
+        if request.path.startswith("/static/"):  # the icon holds nothing, so let the browser keep it
+            response.headers.pop("Cache-Control")
         return response
+
+    def authed() -> bool:
+        return session.get("signed_in") and _same(session.get("auth", ""), _auth_token(secret_key, password))
 
     def signed_in(view):
         @wraps(view)
         def guarded(run_id):
-            if not session.get("signed_in"):
+            if not authed():
                 return redirect(url_for("login", next=url_for("show", run_id=run_id)))
             return view(run_id)
 
@@ -143,24 +178,49 @@ def create_app(
     def home():
         return redirect(url_for("login"))
 
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         after = request.args.get("next", "")
         if not re.fullmatch(r"/runs/[\w-]+", after):  # never send someone to another site
             after = ""
         problem, status = "", 200
+        if request.method == "GET" and not authed():
+            session.setdefault("login_csrf", secrets.token_urlsafe(32))
         if request.method == "POST":
-            address = request.remote_addr or ""
+            # Without this another site could fill the counter and lock the maintainer out.
+            expected = session.get("login_csrf")
+            if not expected or not _same(request.form.get("csrf", ""), expected):
+                abort(400)
+            address = _address(request.remote_addr or "")
             if store.sign_in_tries(address) > SIGN_IN_TRIES:  # counted first, and the password is not even looked at
                 problem, status = "Too many tries. Wait 15 minutes, then try again.", 429
             elif _same(request.form.get("password", ""), password):
                 store.forget_sign_ins(address)
                 session.clear()
-                session.update(signed_in=True, csrf=secrets.token_urlsafe(32))
+                session.update(
+                    signed_in=True,
+                    auth=_auth_token(secret_key, password),
+                    csrf=secrets.token_urlsafe(32),
+                )
+                log.info("Signed in from %s", address)
                 return redirect(after or url_for("login"))
             else:
+                log.info("Failed sign-in from %s", address)
                 problem, status = "That is not the password.", 401
-        return render_template("login.html", problem=problem), status
+        runs = store.waiting() if authed() else []
+        return render_template("login.html", problem=problem, signed_in=authed(), runs=runs), status
+
+    @app.post("/logout")
+    def logout():
+        if authed() and not _same(request.form.get("csrf", ""), session.get("csrf", "")):
+            abort(400)
+        if authed():
+            session.clear()
+        return redirect(url_for("login"))
 
     @app.get("/runs/<run_id>")
     @signed_in
@@ -170,12 +230,14 @@ def create_app(
     @app.post("/runs/<run_id>/decision")
     @signed_in
     def decide(run_id):
-        if not _same(request.form.get("csrf", ""), session["csrf"]):
+        if not _same(request.form.get("csrf", ""), session.get("csrf", "")):
             abort(400)
         action = request.form.get("action")
         comment = request.form.get("comment", "").replace("\r\n", "\n")  # browsers send Windows line ends
         if action not in ("preview", "approve", "edit", "reject") or len(comment) > COMMENT_LIMIT:
             abort(400)
+        if action == "reject" and "confirm_reject" not in request.form:
+            return page(run_id, "Check the box to confirm a rejection.", 400)
         row = store.get(run_id) or abort(404)
         if action == "preview" and row["status"] == "awaiting_approval":
             return previewed(run_id, row["payload"]["repo"], comment)
@@ -186,11 +248,18 @@ def create_app(
             open_pr = action == "approve" and "open_pr" in request.form
             taken = store.decide(run_id, Decision(action=action, comment=comment, open_pr=open_pr))
             if taken:
+                log.info("Run %s decision %s", run_id, action)
                 try:
                     resume(run_id)
                 except Exception as error:  # nobody will post it unless it is approved again
                     log.warning("Run %s was not carried on: %s", run_id, type(error).__name__)
                     if action == "approve":  # a rejection stands, and needs nothing posted
+                        if _dispatch_uncertain(error):
+                            return page(
+                                run_id,
+                                "GitHub did not answer in time. The resume job may still start: reload in a minute.",
+                                502,
+                            )
                         # our own errors are safe to show; any other may quote a header, and so the token
                         store.reopen(run_id, str(error) if isinstance(error, RuntimeError) else type(error).__name__)
                         return page(run_id, status=502)
@@ -205,6 +274,7 @@ def from_env(env: Mapping[str, str] = os.environ) -> Flask:
     """The hosted page. An approval is carried on by a GitHub Actions job, not in this process."""
     if missing := [name for name in HOSTED if not env.get(name, "").strip()]:
         raise ValueError(f"Set {', '.join(missing)}")
+    logging.basicConfig(level=logging.INFO)
     url, password, key, repo, token = (env[name].strip() for name in HOSTED)
     resume = partial(dispatch_resume, repo, token)
     app = create_app(Store(url), resume, password, key, partial(render_markdown, token=token))
