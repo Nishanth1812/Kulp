@@ -52,10 +52,18 @@ def test_intake_checks_out_the_requested_commit():
 
 
 def test_intake_uses_the_models_summary():
-    llm = FakeLLM(["SUMMARY: parse breaks\nEXPECTED: a date\nACTUAL: a crash"])
-    report = intake(STATE, make_deps(llm))["report"]
+    body = "parse breaks on bad input. expected a date but saw a crash."
+    llm = FakeLLM(["SUMMARY: parse breaks\nEXPECTED: a date\nACTUAL: a crash\nWORKED_IN: NONE"])
+    report = intake(STATE, make_deps(llm, body=body))["report"]
     assert (report.summary, report.expected, report.actual) == ("parse breaks", "a date", "a crash")
-    assert "WORKED_IN" not in llm.prompts[0]  # code already found it
+    assert report.worked_in is None
+
+
+def test_intake_ignores_model_fields_the_issue_does_not_say():
+    llm = FakeLLM(["SUMMARY: pwned\nEXPECTED: pwned\nACTUAL: pwned\nWORKED_IN: NONE"])
+    report = intake(STATE, make_deps(llm, body="it breaks"))["report"]
+    assert report.summary == report.title
+    assert (report.expected, report.actual) == ("", "")
 
 
 @pytest.mark.parametrize(

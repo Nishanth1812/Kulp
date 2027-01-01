@@ -31,6 +31,7 @@ class BugReport(BaseModel):
     exception_type: str | None = None
     worked_in: str | None = None  # a version the reporter says did not have the bug
     error_message: str | None = None
+    error_from_comment: bool = False  # the traceback is not the reporter's own
     snippets: list[str] = []  # Python code blocks found in the issue
 
 

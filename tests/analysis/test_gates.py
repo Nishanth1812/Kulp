@@ -21,6 +21,16 @@ def body(*lines):
         ("import pkg\n" + body("pkg.f()", "raise ValueError('invalid date string')"), "fails on purpose"),
         ("import pkg\n" + body("pkg.f()", "assert False"), "fails on purpose"),
         ("import pkg, pytest\n" + body("pkg.f()", "pytest.fail('x')"), "fails on purpose"),
+        ("import pkg\n" + body("if True:", "    raise ValueError('x')"), "fails on purpose"),
+        ("import pkg\nfrom pytest import fail as stop\n" + body("pkg.f()", "stop('no')"), "fails on purpose"),
+        ("import pkg\ndef hop():\n    assert []\n" + body("pkg.f()", "hop()"), "fails on purpose"),
+        ("import pkg, os\n" + body("pkg.f()", "if os.environ.get('FLAG'):", "    raise ValueError('x')"), "fails on purpose"),
+        ("import pkg\n" + body("pkg.f()", "assert not True"), "fails on purpose"),
+        ("import pkg\n" + body("pkg.f()", "assert 0"), "fails on purpose"),
+        ("import pkg\n" + body("def boom():", "    raise KeyError('x')", "pkg.f()", "boom()"), "fails on purpose"),
+        ("import pkg\n" + body("for n in range(1):", "    raise KeyError('x')", "pkg.f()"), "fails on purpose"),
+        ("import pkg\n" + body("try:", "    raise KeyError", "except KeyError:", "    raise AssertionError('no')", "pkg.f()"), "fails on purpose"),
+        ("import pkg\ndef again():\n    again()\n    raise KeyError\n" + body("pkg.f()", "again()"), "fails on purpose"),
     ],
 )
 def test_static_check_rejects(code, reason):
@@ -41,9 +51,15 @@ def test_static_check_rejects(code, reason):
         "from pkg import f\nclass TestIt:\n    def test_x(self):\n        f()",
         "from pkg import *\ndef test_x():\n    assert f() == 1",
         "import pkg\nasync def test_x():\n    await pkg.f()",
-        # raising or failing inside a branch is how some tests are written
+        "import pkg, pytest\n" + body("x = pkg.f()", "if x != 1:", "    pytest.fail('wrong')"),
         "import pkg\n" + body("try:", "    pkg.f()", "except KeyError:", "    raise AssertionError('no')"),
+        "import pkg\n" + body("try:", "    pkg.f()", "    raise AssertionError('no error')", "except ValueError:", "    pass"),
+        "import pkg\n" + body("for item in pkg.items():", "    if item < 0:", "        raise AssertionError(item)"),
+        "import pkg\n" + body("if pkg.f() == 1:", "    return", "raise AssertionError('wrong')"),
+        "import pkg\ndef check(value):\n    if value != 1:\n        raise AssertionError(value)\n" + body("check(pkg.f())"),
+        "import pkg\n" + body("def bad(row):", "    raise ValueError(row)", "assert pkg.map(bad) == []"),
         "import pkg\n" + body("class Bad:", "    def check(self):", "        raise ValueError", "pkg.f(Bad())"),
+        "import pkg, unittest\nclass Cases(unittest.TestCase):\n    def test_x(self):\n        self.assertEqual(pkg.f(), 1)",
     ],
 )
 def test_static_check_accepts_a_real_test(code):
@@ -167,3 +183,17 @@ def test_a_vote_is_reported_as_weaker_than_a_match():
     run = RunResult(outcome="failed", exception_type="AssertionError", message="assert 1 == 2")
     ok, why = judge_failure(report, "def test_a(): ...", run, FakeLLM(["YES"] * 3))
     assert ok and "read the test" in why
+
+
+def test_two_different_files_do_not_match_and_one_file_in_two_folders_does():
+    report = bug_report(exception_type="ValueError", error_message="failed at pkg/mod.py while parsing")
+    other = failed("ValueError", "ValueError: failed at pkg/other.py while parsing")
+    assert mechanical_verdict(report, other)[0] == "unsure"
+    moved = failed("ValueError", r"ValueError: failed at C:\work\site\mod.py while parsing")
+    assert mechanical_verdict(report, moved)[0] == "accept"
+
+
+def test_a_type_from_someone_elses_comment_does_not_reject_a_test():
+    report = bug_report(exception_type="ValueError", error_message="invalid date string", error_from_comment=True)
+    assert mechanical_verdict(report, failed("KeyError", "KeyError: 'a'"))[0] == "unsure"
+    assert mechanical_verdict(report, failed("ValueError", "ValueError: invalid date string"))[0] == "accept"
