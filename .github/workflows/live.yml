@@ -7,6 +7,11 @@ on:
       - src/kulp/services/github.py
       - scripts/**
       - .github/workflows/live.yml
+  pull_request:
+    paths:
+      - src/kulp/services/github.py
+      - scripts/**
+      - .github/workflows/live.yml
   workflow_dispatch: # the "Run workflow" button, once this file is on main
 
 permissions:

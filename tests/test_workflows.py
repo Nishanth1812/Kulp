@@ -65,7 +65,9 @@ def test_one_job_at_a_time_and_not_for_ever(text, group, minutes):
 def test_actions_are_pinned_and_the_checkout_leaves_no_token(text):
     used = re.findall(r"uses: (\S+)", text)
     assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action) for action in used)
-    assert "persist-credentials: false" in text and "ref: v0.4.1\n" in text
+    assert "persist-credentials: false" in text
+    assert "ref: 91fd055e76e61f6fd1f19b1b182e97ddc4732640 # v0.4.1\n" in text  # the commit of that tag
+    assert "--locked" in text and "--frozen" not in text
     assert "write" not in text.partition("permissions:")[2].partition("jobs:")[0]
 
 
@@ -84,3 +86,27 @@ def test_each_job_gets_only_the_secrets_it_needs():
 
 def test_a_run_that_cannot_be_reviewed_is_not_started():
     assert '"${DATABASE_URL:?' in RUN and '"${KULP_WEB_URL:?' in RUN
+
+
+def test_a_run_that_does_not_finish_says_there_is_nothing_to_review():
+    assert "if: failure() || cancelled()" in RUN and "nothing to review" in RUN.partition("if: failure()")[2]
+
+
+def test_the_model_time_limit_reaches_the_job():
+    assert "KULP_MODEL_TIMEOUT_S: ${{ vars.KULP_MODEL_TIMEOUT_S }}" in RUN
+
+
+OWN = sorted((Path(__file__).parents[1] / ".github" / "workflows").glob("*.yml"))
+
+
+@pytest.mark.parametrize("path", OWN, ids=[path.name for path in OWN])
+def test_kulps_own_workflows_pin_actions_and_leave_no_token(path):
+    text = path.read_text(encoding="utf-8")
+    used = re.findall(r"uses: (\S+)", text)
+    assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action) for action in used)
+    assert "persist-credentials: false" in text
+
+
+def test_ci_runs_for_every_way_code_reaches_a_release():
+    ci = next(path for path in OWN if path.name == "ci.yml").read_text(encoding="utf-8")
+    assert "branches: [dev, main]" in ci and 'tags: ["v*"]' in ci and "\n  pull_request:" in ci
