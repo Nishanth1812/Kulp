@@ -5,11 +5,19 @@
 <main class="gate"><div class="in">
 {{ logo() }}
 <h1>Find the commit that broke it.</h1>
-{% if session.signed_in %}
-<p>You are signed in. Open a run from the link Kulp printed.</p>
+{% if signed_in %}
+<p>You are signed in. Open a run from the link Kulp printed{% if runs %}, or from this list of runs waiting for you{% endif %}.</p>
+{% if runs %}<ul>
+{% for run in runs %}<li><a href="{{ url_for('show', run_id=run.id) }}">{{ run.repo }}#{{ run.issue_number }}: {{ run.title }}</a></li>
+{% endfor %}</ul>{% endif %}
+<form method="post" action="{{ url_for('logout') }}">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <button>Sign out</button>
+</form>
 {% else %}
 {% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
 <form method="post">
+  <input type="hidden" name="csrf" value="{{ session.login_csrf }}">
   <label for="password">Password</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
   <button class="go">Sign in</button>

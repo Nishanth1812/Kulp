@@ -21,6 +21,7 @@
 {% if result and result.log_tail %}<div class="proof"><details><summary>{{ title }}</summary><pre tabindex="0">{{ result.log_tail }}</pre></details></div>{% endif %}
 {%- endmacro %}
 {% block title %}{{ run.repo }}#{{ run.issue_number }} in Kulp{% endblock %}
+{% block head %}{% if row.status == "approved" %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
 {% block body %}
 <main>
 <div class="top"><div class="wrap bar">{{ logo() }}<a class="quiet" href="{{ github }}/issues/{{ run.issue_number }}">{{ run.repo }}#{{ run.issue_number }}</a></div></div>
@@ -30,10 +31,10 @@
   {% if waiting %}
   <b>Waiting for you.</b> <span class="quiet">Nothing is posted until you approve.</span>
   {% elif row.status == "approved" %}
-  <b>Approved.</b> <span class="quiet">Reload in a moment to see the result. If nothing appears on GitHub, run <code>kulp resume {{ row.id }}</code></span>
+  <b>Approved.</b> <span class="quiet">This page reloads every 30 seconds until the post finishes. If nothing appears on GitHub after a few minutes, run <code>kulp resume {{ row.id }}</code>.</span>
   {% elif row.status == "rejected" %}
   <b class="bad">Rejected.</b> <span class="quiet">Nothing will be posted.</span>
-  {% elif row.url.startswith("https://") %}
+  {% elif row.url.startswith("https://github.com/") %}
   <b class="good">Posted.</b> <a href="{{ row.url }}">See the comment on GitHub</a>
   {% else %}
   <b>{{ row.status }}</b>
@@ -135,6 +136,14 @@
 {% endif %}
 </ol>
 
+{% if waiting and run.evidence %}
+<section aria-label="Evidence that would be attached">
+  <h2>Evidence</h2>
+  <p class="quiet">Attached to the pull request, if you ask for one.</p>
+  <div class="proof"><details><summary>Read it before you approve</summary><pre class="said" tabindex="0">{{ run.evidence }}</pre></details></div>
+</section>
+{% endif %}
+
 <section id="decide">
 {% if waiting %}
   <h2>Your decision</h2>
@@ -154,6 +163,7 @@
       {% if draft.html %}<div class="preview" role="region" aria-label="Preview">{{ draft.html }}</div>{% endif %}
     </div>
     {% if run.fix_diff %}<label class="check"><input type="checkbox" name="open_pr"{% if draft.open_pr %} checked{% endif %}> Also open a pull request with the fix and the test. The results above are attached to it.</label>{% endif %}
+    <label class="check"><input type="checkbox" name="confirm_reject" value="yes"> I am sure I want to reject this run.</label>
     <div class="buttons">
       <button name="action" value="edit">Save edits</button>
       <button name="action" value="approve" class="go">Approve</button>

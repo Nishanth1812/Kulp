@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Kulp{% endblock %}</title>
+{% block head %}{% endblock %}
 <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
 <style>
   /* Black on white. The only colours are git's own: green for passes and added, red for fails and removed. */

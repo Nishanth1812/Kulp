@@ -6,6 +6,27 @@ from pathlib import Path
 # The host installs what the page needs, but perhaps not Kulp itself.
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
+from flask import Flask  # noqa: E402
+
 from kulp.web.app import from_env  # noqa: E402
 
-app = from_env()
+
+def _broken_app(message: str) -> Flask:
+    app = Flask(__name__)
+
+    @app.get("/health")
+    def health():
+        return {"ok": False, "error": message}, 503
+
+    @app.route("/", defaults={"_path": ""})
+    @app.route("/<path:_path>")
+    def missing(_path):
+        return message, 503
+
+    return app
+
+
+try:
+    app = from_env()
+except ValueError as error:
+    app = _broken_app(str(error))
