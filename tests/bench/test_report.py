@@ -50,7 +50,7 @@ def test_metrics_on_fixed_sample():
 
 
 def test_a_system_is_not_scored_on_what_it_does_not_do():
-    found = metrics([result(1, "llm_rank", culprit_sha=RIGHT), result(1, "bare", reproduced=True)], CASES)
+    found = metrics([result(1, "llm_rank", culprit_sha=RIGHT), result(1, "bare", reproduced=True)], CASES[:1])
     assert found[("llm_rank", WEAK)]["reproduction"] is None and found[("llm_rank", WEAK)]["culprit_accuracy"] == 1
     assert found[("bare", WEAK)]["culprit_accuracy"] is None and found[("bare", WEAK)]["false_reproduction"] == 1
 
@@ -63,7 +63,7 @@ def test_empty_denominator_is_none():
 
 def test_infra_errors_and_unknown_cases_are_excluded():
     broken = result(2, infra_error=True, reason="429")
-    assert metrics([SAMPLE[0], broken, result(99)], CASES)[("kulp", WEAK)]["cases"] == 1
+    assert metrics([SAMPLE[0], broken, result(99)], CASES)[("kulp", WEAK)]["cases"] == 4  # the three with no answer are unsolved
 
 
 def test_not_sure_is_not_counted_as_wrong():
@@ -122,3 +122,12 @@ def test_report_splits_commits_by_whether_undoing_confirmed_the_case():
     assert "| kulp | openrouter:weak:free | 1 of 1 | 0 of 1 | 0 of 2 | 1 of 2 |" in text
     assert "| bare | openrouter:weak:free | 0 of" not in text
     assert "by how the case" not in render(rows[:1], [entry(1)], WEAK, STRONG)
+
+
+def test_a_case_with_no_answer_counts_against_the_score_and_is_named():
+    cases = [entry(1), entry(2)]
+    only = [result(1, culprit_sha=cases[0].culprit_sha, fail_to_pass=True)]
+    found = metrics(only, cases)[("kulp", WEAK)]
+    assert (found["cases"], found["culprit_accuracy"], found["reproduction"]) == (2, 0.5, 0.5)
+    assert "no answer for 1 cases" in render(only, cases, WEAK, STRONG)
+    assert "Incomplete" not in render(only, cases[:1], WEAK, STRONG)

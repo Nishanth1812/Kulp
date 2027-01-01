@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -58,6 +59,11 @@ class Result(BaseModel):
     cost_usd: float | None = None
     test: ReproTest | None = None
     good_sha: str = ""
+    at: str = ""  # when, in UTC
+    kulp_commit: str = ""
+    repeats: int | None = None
+    attempts: int | None = None
+    context_chars: int | None = None
 
 
 def _rows(path: Path) -> list[Result]:
@@ -270,6 +276,16 @@ def cached_fetch(path: Path, fetch: Callable = fetch_issue) -> Callable:
     return fetch_once
 
 
+def _kulp_commit() -> str:
+    """The commit of Kulp that is running, or "" outside a git checkout."""
+    argv = ["git", "-C", str(Path(__file__).parents[1]), "rev-parse", "HEAD"]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
 def runner(system: str, model: str, deps: Deps, out: Path, alive: Callable = docker_alive) -> Callable:
     """`run_one(entry)` for one system."""
 
@@ -283,7 +299,11 @@ def runner(system: str, model: str, deps: Deps, out: Path, alive: Callable = doc
         if not (found.get("fail_to_pass") or found.get("culprit_sha")) and not alive():
             raise RuntimeError("Docker stopped answering")  # a failure then says nothing about the system
         cost = cost_of(run_id, model)
-        return Result(id=entry.id, system=system, model=model, run_id=run_id, cost_usd=cost, **found)
+        used = deps.settings
+        return Result(id=entry.id, system=system, model=model, run_id=run_id, cost_usd=cost,
+                      at=datetime.now(UTC).isoformat(timespec="seconds"), kulp_commit=_kulp_commit(),
+                      repeats=used.repeats, attempts=used.attempts, context_chars=used.context_chars,
+                      **found)  # fmt: skip
 
     return run_one
 

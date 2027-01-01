@@ -29,8 +29,10 @@ def _share(count: int, of: int) -> float | None:
     return count / of if of else None
 
 
-def _score(system: str, rows: list[Result], entries: dict[str, Entry]) -> dict[str, float | None]:
-    cases = len(rows)
+def _score(
+    system: str, rows: list[Result], entries: dict[str, Entry], cases: int
+) -> dict[str, float | None]:
+    """`cases` is what was asked: one with no answer counts as unsolved."""
     named = [row for row in rows if row.culprit_sha]
     right = sum(row.culprit_sha == entries[row.id].culprit_sha for row in named)
     writes, names = system in WRITES_TEST, system in NAMES_COMMIT
@@ -61,7 +63,7 @@ def _answers(results: list[Result], entries: list[Entry]) -> dict[tuple[str, str
 
 def metrics(results: list[Result], entries: list[Entry]) -> dict[tuple[str, str], dict[str, float | None]]:
     by_id = {entry.id: entry for entry in entries}
-    return {key: _score(key[0], rows, by_id) for key, rows in _answers(results, entries).items()}
+    return {key: _score(key[0], rows, by_id, len(entries)) for key, rows in _answers(results, entries).items()}
 
 
 def gap(
@@ -72,7 +74,7 @@ def gap(
     answers = _answers(results, entries)
     rows = {model: {row.id: row for row in answers.get((system, model), [])} for model in (weak, strong)}
     shared = rows[weak].keys() & rows[strong].keys()
-    low, high = (_score(system, [rows[model][one] for one in shared], by_id) for model in (weak, strong))
+    low, high = (_score(system, [rows[model][one] for one in shared], by_id, len(shared)) for model in (weak, strong))
     found = {name: None if None in (low[name], high[name]) else low[name] - high[name] for name in COLUMNS}
     return {"cases": len(shared), **found}
 
@@ -140,6 +142,9 @@ def render(results: list[Result], entries: list[Entry], weak: str, strong: str) 
     heads = ["System", "Model", "Cases", *COLUMNS.values()]
     lines += [f"| {' | '.join(heads)} |", f"|{'---|' * len(heads)}"]
     scored = metrics(results, entries)
+    for (system, model), rows in sorted(_answers(results, entries).items()):
+        if missing := len(entries) - len({row.id for row in rows}):
+            lines[:0] = [f"**Incomplete:** {system} with {model} has no answer for {missing} cases: counted as unsolved.", ""]
     for system, model in sorted(scored, key=lambda key: (SYSTEMS.index(key[0]), key[1])):
         found = scored[(system, model)]
         cells = [system, model, str(found["cases"]), *(_shown(name, found[name]) for name in COLUMNS)]
