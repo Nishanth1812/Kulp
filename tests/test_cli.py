@@ -63,6 +63,23 @@ def test_not_sure_says_why_still_prints_the_test_and_exits_2(monkeypatch, capsys
     assert "Not sure: the test is flaky" in out and "    boom()" in out and "Culprit" not in out
 
 
+def test_a_not_sure_state_without_a_test_still_says_why(monkeypatch, capsys):
+    answers(monkeypatch, status="not_sure", reason="the test is flaky", head_sha="abc123")
+    assert cli.main(["run", URL]) == 2
+    out = capsys.readouterr().out
+    assert "Not sure: the test is flaky\nCommit: abc123" in out and "Test (" not in out
+
+
+@pytest.mark.parametrize("name", ["GROQ_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "LANGFUSE_SECRET_KEY"])
+def test_an_error_that_quotes_a_key_does_not_print_it(monkeypatch, capsys, name):
+    database(monkeypatch, fails="401: bad key sk-very-secret-value")
+    monkeypatch.setenv("DATABASE_URL", "postgres://x")
+    monkeypatch.setenv(name, "sk-very-secret-value")
+    assert cli.main(["db-setup"]) == 1
+    err = capsys.readouterr().err
+    assert "very-secret" not in err and f"bad key {name}" in err
+
+
 def test_an_unconfirmed_suspect_is_printed_but_the_exit_code_stays_2(monkeypatch, capsys):
     suspect = Culprit(sha="0123456789abcdef", subject="Rename separate()", diff="+x")
     answers(monkeypatch, status="not_sure", reason="cannot be undone", suspect=suspect, head_sha="abc123", test=TEST)

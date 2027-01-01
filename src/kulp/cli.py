@@ -35,7 +35,7 @@ def _tidy_environment() -> None:
     """A value pasted into a host's settings often keeps a new line, which a database address does not survive."""
     for name, value in list(os.environ.items()):
         ours = name.startswith(("KULP_", "LANGFUSE_")) or name.endswith("_API_KEY")
-        if (ours or name in ("DATABASE_URL", "GITHUB_TOKEN")) and value != value.strip():
+        if (ours or name in ("DATABASE_URL", "DATABASE_URL_UNPOOLED", "GITHUB_TOKEN")) and value != value.strip():
             os.environ[name] = value.strip()
 
 
@@ -78,7 +78,8 @@ def _report(state: RunState) -> int:
         answer = f"Culprit: {found.sha[:12]} {found.subject}" if found else f"Not sure: {state.reason}"
         if maybe := state.suspect:
             answer += f"\nSuspect, not confirmed: {maybe.sha[:12]} {maybe.subject}"
-        _show(f"{answer}\nCommit: {state.head_sha}\nTest ({state.test.path}):\n\n{state.test.code}")
+        shown = f"\nTest ({state.test.path}):\n\n{state.test.code}" if state.test else ""
+        _show(f"{answer}\nCommit: {state.head_sha}{shown}")
         if state.explanation:
             _show(f"\nWhy: {state.explanation}")
         if state.fix:
@@ -99,9 +100,10 @@ def _report(state: RunState) -> int:
 
 def _readable(error: Exception) -> str:
     message = f"{type(error).__name__}: {error}"
-    for name in ("DATABASE_URL", "DATABASE_URL_UNPOOLED"):  # each holds a password, and errors like to quote it
-        if url := os.environ.get(name):
-            message = message.replace(url, name)
+    secrets = ("DATABASE_URL", "DATABASE_URL_UNPOOLED", "GITHUB_TOKEN", "LANGFUSE_SECRET_KEY")
+    for name, value in list(os.environ.items()):  # errors like to quote a password or key back
+        if len(value) >= 8 and (name in secrets or name.endswith("_API_KEY")):
+            message = message.replace(value, name)
     return message
 
 

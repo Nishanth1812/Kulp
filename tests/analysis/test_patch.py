@@ -1,6 +1,13 @@
 import pytest
 
-from kulp.analysis.patch import changed_definitions, definition_source, editable, replace_definition, revert_fix
+from kulp.analysis.patch import (
+    changed_definitions,
+    definition_source,
+    editable,
+    left_out,
+    replace_definition,
+    revert_fix,
+)
 from kulp.services.gitrepo import read_file, revert_on
 from tests.fixtures.fakes import git, make_repo, write_files
 
@@ -184,6 +191,21 @@ def test_revert_fix_never_deletes_a_file(tmp_path):
     root, shas = make_repo(tmp_path / "repo", [{"a.py": "X = 1\n"}, {"a.py": "X = 2\n", "new.py": "Y = 1\n"}])
     fix = revert_fix(str(root), shas[1], revert_on(str(root), shas[1], shas[1]))
     assert list(fix.files) == ["a.py"] and "new.py" not in fix.diff
+
+
+def test_left_out_names_what_the_undo_changes_and_the_fix_does_not_carry(tmp_path):
+    before = {"a.py": "X = 1\n", "data.cfg": "1\n", "notes.md": "1\n", "tests/test_a.py": "1\n"}
+    after = {"a.py": "X = 2\n", "data.cfg": "2\n", "notes.md": "2\n", "tests/test_a.py": "2\n", "new.py": "Y = 1\n"}
+    root, shas = make_repo(tmp_path / "repo", [before, after])
+    undone = revert_on(str(root), shas[1], shas[1])
+    fix = revert_fix(str(root), shas[1], undone)
+    assert left_out(str(root), shas[1], undone, fix) == ["data.cfg", "new.py"]
+
+
+def test_left_out_is_empty_when_the_fix_carries_the_whole_source_change(tmp_path):
+    root, shas = make_repo(tmp_path / "repo", [{"a.py": "X = 1\n"}, {"a.py": "X = 2\n"}])
+    undone = revert_on(str(root), shas[1], shas[1])
+    assert left_out(str(root), shas[1], undone, revert_fix(str(root), shas[1], undone)) == []
 
 
 def test_revert_fix_is_none_when_no_source_would_change(tmp_path):

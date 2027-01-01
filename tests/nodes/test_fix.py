@@ -87,6 +87,15 @@ def test_revert_offered_when_no_model_fix_passes(state):
     assert out["fix"].source == "revert" and text(out["fix"]) == GOOD
 
 
+def test_a_revert_that_leaves_part_of_the_commit_says_so(state, tmp_path):
+    before, after = {"calc.py": GOOD, "table.cfg": "1\n"}, {"calc.py": BROKEN, "table.cfg": "2\n"}
+    repo, shas = make_repo(tmp_path / "mixed", [before, after])
+    state.repo_dir, state.head_sha, state.culprit.sha = str(repo), shas[1], shas[1]
+    out = explain_fix(state, deps([WHY, "I cannot.", "Still cannot.", "No.", "No."]))
+    assert out["fix"].source == "revert"
+    assert out["suite_note"].endswith("; it leaves these files of the commit as they are: table.cfg")
+
+
 def test_a_rejected_reply_is_told_why(state):
     used = deps([WHY, USELESS, FIXED])
     assert explain_fix(state, used)["fix"].source == "model"

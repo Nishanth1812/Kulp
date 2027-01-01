@@ -125,6 +125,17 @@ def replace_definition(repo_dir: str, path: str, name: str, new_source: str) -> 
     return _made(repo_dir, "HEAD", {path: result}, "model")
 
 
+def left_out(repo_dir: str, head: str, revert_sha: str, fix: Fix) -> list[str]:
+    """What undoing the culprit changes that `fix` does not carry, tests and prose aside."""
+    missed = []
+    for _, path in changed_paths(repo_dir, head, revert_sha):
+        parts = PurePosixPath(path).parts
+        aside = {"tests", "test", "docs", ".github"} & set(parts[:-1]) or parts[-1].startswith("test_")
+        if path not in fix.files and not aside and not path.endswith((".md", ".rst")):
+            missed.append(path)
+    return missed
+
+
 def revert_fix(repo_dir: str, head: str, revert_sha: str) -> Fix | None:
     """The source changes of the culprit's revert. Its tests and other files stay as they are.
 
