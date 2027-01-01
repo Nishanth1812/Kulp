@@ -71,10 +71,26 @@ Vercel's free plan is for non-commercial use.
 | `KULP_MODEL` | the model's name; a free one costs nothing |
 | `KULP_WEB_URL` | the Vercel address |
 | `LANGFUSE_BASE_URL` | optional |
-| `KULP_CONTEXT_CHARS`, `KULP_ATTEMPTS` | optional |
+| `KULP_CONTEXT_CHARS`, `KULP_ATTEMPTS`, `KULP_MODEL_TIMEOUT_S` | optional |
 
 3. Create a label named `kulp`. Do not let an issue template add it, or anyone could start a run.
 
 ## 6. Check it
 
 Add the `kulp` label to an issue. The job's summary links to the review page. Sign in, approve, and the result appears on the issue. Then read both job logs and check that no key or database address is in them.
+
+## Backup and rollback
+
+**Database:** Neon can restore to an earlier point in time, within a window that depends on your plan. For anything older, export with `pg_dump` against `DATABASE_URL_UNPOOLED`. To restore, create a new Neon branch or project from a backup and point `DATABASE_URL` at it, then run `kulp db-setup` only if the schema is missing.
+
+**Review page:** Vercel keeps past deployments. Roll back by promoting an older production deployment, or redeploy an earlier commit on `main`.
+
+**Workflows:** The copied workflows pin a Kulp commit hash. To roll back Kulp itself, change `ref:` in both workflow files to an older full SHA (with the tag in the comment), commit on the target repository's default branch, and leave `KULP_REPO` unchanged unless you move the Kulp repository too.
+
+## Limits to know
+
+- **Money:** `kulp run` has no spending cap. With a paid model, set one at the provider.
+- **Time:** the run job stops after 90 minutes. A project with a long history or slow tests can reach that, and then there is nothing to review.
+- **No reuse between jobs:** hosted runners start empty, so the installed environments (`kulp-env`) are rebuilt each time.
+- **Old runs are kept.** Delete finished rows from `kulp_runs`, and their checkpoints, when you no longer want them. Their diffs and logs are stored there.
+- **A stuck query:** connections time out after 10 seconds, but a query has no limit of its own. A pooled connection refuses that setting at connect time, so set it on the database role instead: `ALTER ROLE <role> SET statement_timeout = '30s'`.

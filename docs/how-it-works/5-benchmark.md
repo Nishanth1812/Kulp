@@ -15,7 +15,7 @@ One merged fix for a regression (something that used to work and then broke). Ea
 | `culprit_sha` | The commit that broke it: the answer. |
 | `test` | The test the fix added. No system ever sees it. |
 | `as_of` | When the fix's pull request was opened. Comments written from then on are hidden. |
-| `verified_by_hand` | A person has read the culprit's diff and agrees. Only these cases are used. |
+| `verified_by_hand` | A person has read the culprit's diff and agrees. Only these cases are used, unless `--unverified` is given. |
 
 ## How a candidate becomes a case
 
@@ -75,13 +75,16 @@ A case is worth nothing if the issue gives the answer away.
 [bench/run.py](../../bench/run.py) runs one system over the cases and adds a line for each to a results file.
 
 ```bash
-uv run python -m bench.run kulp bench/results/kulpbench.jsonl --max-cost 0
-uv run python -m bench.run plain_bisect bench/results/kulpbench.jsonl --max-cost 0
-uv run python -m bench.run llm_rank bench/results/kulpbench.jsonl --max-cost 0
-uv run python -m bench.run bare bench/results/kulpbench.jsonl --max-cost 0
+uv run python -m bench.run kulp bench/results/kulpbench.jsonl --max-cost 0 --unverified
+uv run python -m bench.run plain_bisect bench/results/kulpbench.jsonl --max-cost 0 --unverified
+uv run python -m bench.run llm_rank bench/results/kulpbench.jsonl --max-cost 0 --unverified
+uv run python -m bench.run bare bench/results/kulpbench.jsonl --max-cost 0 --unverified
+uv run python -m bench.report bench/results/kulpbench.jsonl --unverified --weak <provider:model> --strong <provider:model>
 ```
 
 The model is the one in the settings, so the same commands with another model add its lines beside the first. `kulp` goes first: the two git baselines start from its test and its good release. Without `--unverified`, only hand-checked cases are run.
+
+Run these from the repository root after `uv sync --extra agent`: `bench` is not part of the installed package. The results file is only added to, and a case's latest row is the one scored, so a run that broke down is replaced by its retry. A case with no answer counts as unsolved. Each row records the Kulp commit, the time and the search settings.
 
 **Scoring.** A test counts as a reproduction only if it fails on every run before the fix and passes on every run with it, installed as of that day. Every system is scored this way, whatever it claims.
 

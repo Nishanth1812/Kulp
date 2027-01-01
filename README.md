@@ -21,7 +21,7 @@ Turns a GitHub issue about a Python project into a failing test, finds the commi
 | The model ranking commit diffs | strong | - | - | 54% | 12% |
 | The model ranking commit diffs | weak | - | - | 33% | 21% |
 
-Of the commits that do not install today, Kulp installed 56% (strong) and 64% (weak) with the packages of their date. Cost per issue: $0.00.
+Of the commits that do not install today, Kulp installed 56% (strong) and 64% (weak) with the packages of their date. Cost per issue: $0.00, which is what free-tier models cost and not a measured bill.
 
 **Weak against strong.** The target was a weak model within 10 points of a strong one, with no more wrong commits. It is met on the right commit (-8 points) and missed on reproduction (-25) and wrong commits (+8). With Kulp the weak model still reproduces more than the strong model alone.
 
@@ -29,10 +29,10 @@ Of the commits that do not install today, Kulp installed 56% (strong) and 64% (w
 
 | Cause | Strong | Weak |
 |---|---|---|
-| No test that reproduces the bug | 4 | 10 |
+| No test that reproduces the bug | 2 | 6 |
 | The suspect could not be undone, as later changes conflict | 5 | 4 |
 | The test did not pass with the suspect undone | 3 | 2 |
-| No release where the test passes | 4 | 0 |
+| No release where the test passes | 6 | 4 |
 | Named another commit | 0 | 2 |
 
 **Read these with care:**
@@ -47,7 +47,7 @@ Of the commits that do not install today, Kulp installed 56% (strong) and 64% (w
 
 ## Setup
 
-You need Python 3.12, [uv](https://docs.astral.sh/uv/) and Docker (running).
+You need Python 3.12, [uv](https://docs.astral.sh/uv/), Git and Docker (running).
 
 ```
 uv sync --extra agent
@@ -87,8 +87,17 @@ Approving posts to GitHub by itself; `kulp resume <run-id>` does the same by han
 
 A run can take a long time: finding the commit installs and tests many old commits, and each takes a minute or two on a laptop. Progress is printed as it goes, to stderr, so stdout holds only the answer. Every checkout and its image are removed by the time the run ends; the environments of installed packages (`kulp-env` images) are kept for next time.
 
-The issue text and parts of the project's code are sent to your model provider, and traces go to Langfuse if you set its keys. The project's code runs only inside Docker.
+The issue text and parts of the project's code are sent to your model provider, and traces go to Langfuse if you set its keys. The project is installed and tested only inside Docker; git reads and checks it out on your machine, with hooks switched off.
 
 ## Documentation
 
 [docs/](docs/README.md) explains how it works.
+
+## Develop
+
+```
+uv sync --extra agent --locked
+uv run pytest -q
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).

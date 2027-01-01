@@ -99,15 +99,19 @@ Result on 2026-12-22: 115 issues, 3 pull requests and 3 missing numbers, 2,408 c
 | Network during tests | `--network none` |
 | Runaway code | Limits on memory, CPU and processes, and a time limit that kills the container |
 | Extra rights | All Linux capabilities dropped, no gaining new ones |
-| A test faking its own result | The report follows a marker that is random for every run |
+| Printed text posing as the report | The report follows a marker that is random for every run |
 
-Two limits. **Installing has network access**, because libraries must be downloaded, and the project's own install code runs then. It gets no keys, but it can reach services on your network and your machine. And images are not cleaned up: `docker images kulp-ws` lists them.
+Two limits. **Installing has network access**, because libraries must be downloaded, and the project's own install code runs then. It gets no keys, but it can reach services on your network and your machine. **A result is only as honest as the code that produced it.** The project's own code runs in the same process as pytest, so a hostile project can fake a pass or a failure. Nothing inside the container can prevent that, which is one reason a person reads the test and the evidence before anything is posted.
+
+Each `kulp-ws` image is deleted with its checkout. Two things are kept to save time, and grow without limit: the `kulp-env` images of installed packages and the repository mirrors in `KULP_WORKDIR` (`~/.cache/kulp` unless set). Delete them when disk runs short: `docker images kulp-env` lists the images.
+
+git runs on your machine, not in Docker: cloning, checking out, reading history and building the fix's diff, all with hooks and LFS filters switched off. Only installing and testing run in the container.
 
 Tried on `pallets/click`: install took 20 seconds (with the base image already downloaded, 1.5 GB), a test that opens a connection failed with `Network is unreachable`, an endless loop was stopped at its time limit, and click's own suite gave 2,658 passes and 24 failures. The image lacks the `less` program, which the failing pager tests shown in the log appear to need.
 
 ## The sandbox as an MCP server
 
-MCP (Model Context Protocol) is a standard way for one program to offer "tools" to another. The sandbox offers three: `checkout_commit`, `install_project` and `run_test`.
+MCP (Model Context Protocol) is a standard way for one program to offer "tools" to another. The sandbox offers four: `checkout_commit`, `install_project`, `run_test` and `remove_workspace`.
 
 - [sandbox/server.py](../../src/kulp/sandbox/server.py) is only a wrapper: each tool calls the matching function in `docker.py`.
 - [sandbox/client.py](../../src/kulp/sandbox/client.py) is what the rest of Kulp uses. `Sandbox` starts one session, keeps it open for the whole run, and offers ordinary methods, so no other code has to deal with async.
@@ -141,7 +145,7 @@ A weak model cannot be trusted to return JSON, so the program asks for one of th
 
 If the reply cannot be read, `ask` asks once more and names the format. After that it returns `None`, and the caller must treat that as "no answer", never as a guess. All three parsers throw away a reasoning model's `<think>` text first.
 
-There are two clients behind the same `complete` method, picked by `make_llm`. Groq and OpenRouter use the `openai` library; Gemini uses Google's. Both wait and retry on rate limits. If the provider still gives nothing, they raise `LLMError`, which means "the service failed", not "the model answered badly". One reply, retries included, may take `KULP_MODEL_TIMEOUT_S` seconds (600); after that the call raises `LLMTimeout`, a kind of `LLMError`. The libraries' own timeouts are not enough: a provider can keep a busy request alive for ever by sending blank lines.
+There are two clients behind the same `complete` method, picked by `make_llm`. Groq and OpenRouter use the `openai` library; Gemini uses Google's. Both wait and retry on rate limits. If the provider still gives nothing, they raise `LLMError`, which means "the service failed", not "the model answered badly". One reply, retries included, may take `KULP_MODEL_TIMEOUT_S` seconds (600); after that the call raises `LLMTimeout`, a kind of `LLMError`. A reply that cannot be read is asked for once more, with its own limit, so one question can take twice as long. The libraries' own timeouts are not enough: a provider can keep a busy request alive for ever by sending blank lines.
 
 **Tracing.** With `LANGFUSE_*` keys set, every call is recorded in Langfuse, including the prompt. Prompts contain the issue and code from the target project. Without keys, nothing is sent and nothing is printed.
 
@@ -245,11 +249,11 @@ ask the model for a test (up to 8 times), check each, keep up to 3
 
 1. Check the address, then read the settings, so a typing mistake fails at once.
 2. Start the sandbox server and the model client, and run the graph.
-3. Print the result and set the exit code: 0 reproduced, 2 not reproduced, 1 error.
+3. Print the result and set the exit code: 0 a culprit was found, 2 no culprit was named (or the bug was not reproduced), 1 error.
 
 Three details:
 
-- A wrong option also exits 1. `argparse` would exit 2, which here means "not reproduced".
+- A wrong option also exits 1. `argparse` would exit 2, which here means "no culprit".
 - Output is forced to UTF-8. A redirected Windows console cannot print some characters and would crash at the very end of a run.
 - Control characters are removed before printing, so text from an issue or a model cannot drive your terminal.
 
@@ -269,8 +273,10 @@ The key is not printed. Leave out the model and you get `ValueError: KULP_MODEL 
 ```
 uv venv
 uv sync --extra agent      # installs the libraries and the kulp package
-uv run pytest -q           # 354 tests
+uv run pytest -q
 ```
+
+On Windows the tests of the scripts that run inside the container are skipped. Continuous integration runs them on Linux.
 
 Copy `.env.example` to `.env` and fill it in when a task needs a model (Task 5 onwards). `.env` is ignored by git. Kulp does not read the file by itself; `uv` does when asked:
 
