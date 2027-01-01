@@ -15,7 +15,9 @@ def entry(number, **fields) -> Entry:
     known = {
         "id": f"o-r-{number}", "issue_url": f"https://github.com/o/r/issues/{number}", "head_sha": "1" * 40,
         "culprit_sha": RIGHT, "fix_sha": "2" * 40, "as_of": "2024-03-01T00:00:00Z",
-        "test": ReproTest(path="tests/test_kulp_bench.py", code="def test_x():\n    pass\n"), "verified_by_hand": True,
+        "test": ReproTest(path="tests/test_kulp_bench.py", code="def test_x():\n    pass\n"),
+        "verified_by_hand": True,
+        "confirmed": True,
     }  # fmt: skip
     return Entry(**{**known, **fields})
 

@@ -23,6 +23,7 @@ def entry(**fields) -> Entry:
         "culprit_pr": 12,
         "test": TEST,
         "as_of": "2024-03-01T00:00:00Z",
+        "confirmed": True,
     }
     return Entry(**{**known, **fields})
 

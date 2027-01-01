@@ -27,7 +27,7 @@ class Entry(BaseModel):
     test: ReproTest  # the fix's test, never shown to any system
     as_of: str  # when the fix's pull request was opened: nothing written later may be read
     verified_by_hand: bool = False
-    confirmed: bool = True  # False: undoing the culprit did not show it, so only the hand check holds it
+    confirmed: bool  # True: undoing the culprit showed it; False: only the hand check holds the label
 
 
 def leaks_answer(issue_text: str, entry: Entry) -> bool:

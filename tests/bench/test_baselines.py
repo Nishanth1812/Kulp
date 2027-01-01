@@ -29,7 +29,7 @@ def history(tmp_path):
 def entry(shas) -> Entry:
     return Entry(
         id="o-r-1", issue_url="https://github.com/o/r/issues/1", head_sha=shas[-1], culprit_sha=shas[2],
-        fix_sha=shas[-1], test=FIX_TEST, as_of="2024-03-01T00:00:00Z",
+        fix_sha=shas[-1], test=FIX_TEST, as_of="2024-03-01T00:00:00Z", confirmed=True,
     )  # fmt: skip
 
 

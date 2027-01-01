@@ -81,7 +81,12 @@ def failure_cause(result: Result, entry: Entry) -> str:
     """Why a case was not fully solved, or "" if it was."""
     writes, names = result.system in WRITES_TEST, result.system in NAMES_COMMIT
     if writes and not result.fail_to_pass:
-        return "install_failed" if "could not install" in result.reason else "not_reproduced"
+        reason = result.reason.lower()
+        if "could not install" in reason:
+            return "install_failed"
+        if "found no release" in reason or "found no good" in reason:
+            return "no_good_point"
+        return "not_reproduced"
     if not names or result.culprit_sha == entry.culprit_sha:
         return ""
     if result.culprit_sha:

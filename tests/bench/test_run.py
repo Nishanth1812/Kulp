@@ -45,7 +45,7 @@ def entry(shas=None, **fields) -> Entry:
     known = {
         "id": "o-r-1", "issue_url": "https://github.com/o/r/issues/1",
         "head_sha": shas[3] if shas else "1" * 40, "culprit_sha": shas[2] if shas else "2" * 40,
-        "fix_sha": shas[4] if shas else "3" * 40, "test": TEST, "as_of": "2024-03-01T00:00:00Z",
+        "fix_sha": shas[4] if shas else "3" * 40, "test": TEST, "as_of": "2024-03-01T00:00:00Z", "confirmed": True,
     }  # fmt: skip
     return Entry(**{**known, **fields})
 
