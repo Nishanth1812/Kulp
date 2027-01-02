@@ -26,7 +26,11 @@ def _broken_app(message: str) -> Flask:
     return app
 
 
-try:
-    app = from_env()
-except ValueError as error:
-    app = _broken_app(str(error))
+def _app() -> Flask:
+    try:
+        return from_env()
+    except ValueError as error:
+        return _broken_app(str(error))
+
+
+app = _app()  # the host looks for this line, so it must stay at the top level

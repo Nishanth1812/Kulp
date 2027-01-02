@@ -1,5 +1,6 @@
 """What the hosted page is built from."""
 
+import ast
 import json
 import re
 import runpy
@@ -36,6 +37,12 @@ def test_the_entry_point_holds_the_page_and_finds_the_code_itself(entry):
     assert sys.path[0] == str(ROOT / "src")  # the host may install the dependencies and not Kulp
 
 
+def test_the_host_can_find_the_app_without_running_the_file():
+    # Vercel reads app.py before building it and only sees a name assigned at the top level, not inside `try`.
+    body = ast.parse((ROOT / "app.py").read_text(encoding="utf-8")).body
+    assert "app" in [getattr(name, "id", None) for node in body if isinstance(node, ast.Assign) for name in node.targets]
+
+
 def test_the_entry_point_says_what_is_missing(entry, monkeypatch):
     monkeypatch.delenv("KULP_SECRET_KEY")
     app = entry()["app"]
@@ -56,6 +63,7 @@ def test_the_host_leaves_out_only_what_the_page_does_not_read():
     assert {"tests/**", "docs/**", "evals/**", "bench/**"} <= set(left_out)
     assert not any(pattern.startswith(("app", "**")) or pattern == "src/**" for pattern in left_out)
     assert "src/kulp/graph.py" in left_out
+    assert len(config["functions"]["app.py"]["excludeFiles"]) <= 256  # Vercel refuses the whole deployment over this
 
 
 def test_the_setup_guide_names_every_setting_the_deployment_reads():
